@@ -32,7 +32,7 @@ import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.pocketmischief.app.MainActivity
 import com.pocketmischief.app.R
-import com.pocketmischief.app.accessibility.PetAccessibilityService
+import com.pocketmischief.app.accessibility.ScreenInspectorBridge
 import com.pocketmischief.app.character.AnimationPlayer
 import com.pocketmischief.app.character.CharacterController
 import com.pocketmischief.app.character.Layer2EffectType
@@ -139,7 +139,7 @@ class PetOverlayService : Service(), SensorEventListener {
                 val bounds = overlayManager.getSafeBounds()
                 val size = overlayManager.petSizePx
                 val platforms = if (settings.appPlatformLandingEnabled) {
-                    PetAccessibilityService.getDetectedPlatforms()
+                    ScreenInspectorBridge.getDetectedPlatforms()
                 } else {
                     emptyList()
                 }
@@ -503,14 +503,14 @@ class PetOverlayService : Service(), SensorEventListener {
     private fun computeTopBarPetY(): Int {
         val bounds = overlayManager.getSafeBounds()
         val petH = overlayManager.petSizePx
-        val detectedLedge = PetAccessibilityService.getDetectedAppTopLedgeY()
+        val detectedLedge = ScreenInspectorBridge.getDetectedAppTopLedgeY()
         val ledgeY = detectedLedge ?: bounds.top
         val feetOverlap = (12f * resources.displayMetrics.density).toInt()
         return (ledgeY - petH + feetOverlap).coerceIn(bounds.top, (bounds.bottom - petH).coerceAtLeast(bounds.top))
     }
 
     private fun triggerRealIconThrow() {
-        val icons = PetAccessibilityService.getDetectedIcons()
+        val icons = ScreenInspectorBridge.getDetectedIcons()
         if (icons.isNotEmpty()) {
             val target = icons[Random.nextInt(icons.size)]
             val iconBmp = loadAppIconBitmap(target.packageName)

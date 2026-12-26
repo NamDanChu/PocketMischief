@@ -27,7 +27,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.materialswitch.MaterialSwitch
-import com.pocketmischief.app.accessibility.PetAccessibilityService
+import com.pocketmischief.app.accessibility.ScreenInspectorBridge
 import com.pocketmischief.app.character.AnimationPlayer
 import com.pocketmischief.app.character.Layer2EffectType
 import com.pocketmischief.app.detection.AppUsageDetector
@@ -87,6 +87,11 @@ class MainActivity : AppCompatActivity() {
         usageDetector = AppUsageDetector(this)
 
         bindViews()
+        if (!BuildConfig.ENABLE_ACCESSIBILITY) {
+            findViewById<View>(R.id.accessibilityPermSection).visibility = View.GONE
+            findViewById<View>(R.id.appPlatformsSection).visibility = View.GONE
+            findViewById<TextView>(R.id.tvThrowIconLabel).text = "앱 아이콘 던지기 연출"
+        }
         setupCharacterCards()
         setupListeners()
         syncUiFromSettings()
@@ -368,7 +373,7 @@ class MainActivity : AppCompatActivity() {
         }
         btnUsagePerm.text = if (usageOk) "완료" else "설정"
 
-        val accOk = PetAccessibilityService.isAccessibilityEnabled(this)
+        val accOk = ScreenInspectorBridge.isAccessibilityEnabled(this)
         tvAccessibilityPermStatus.text = if (accOk) {
             "허용됨 (실제 아이콘 던지기·앱 상단 벽타기 활성)"
         } else {

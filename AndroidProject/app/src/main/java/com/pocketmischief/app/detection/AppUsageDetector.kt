@@ -8,7 +8,7 @@ import android.content.Intent
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Process
-import com.pocketmischief.app.accessibility.PetAccessibilityService
+import com.pocketmischief.app.accessibility.ScreenInspectorBridge
 
 data class InstalledAppInfo(
     val packageName: String,
@@ -49,7 +49,7 @@ class AppUsageDetector(private val context: Context) {
      */
     fun getCurrentForegroundPackage(): String? {
         if (!hasUsageStatsPermission()) {
-            return PetAccessibilityService.getActiveWindowPackage()
+            return ScreenInspectorBridge.getActiveWindowPackage()
         }
         val usm = usageStatsManager ?: return cachedForegroundPackage
 
@@ -86,7 +86,7 @@ class AppUsageDetector(private val context: Context) {
             // Ignore transient security/system errors
         }
 
-        return cachedForegroundPackage ?: PetAccessibilityService.getActiveWindowPackage()
+        return cachedForegroundPackage ?: ScreenInspectorBridge.getActiveWindowPackage()
     }
 
     fun resetCache() {

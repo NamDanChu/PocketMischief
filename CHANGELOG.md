@@ -4,6 +4,23 @@
 
 ---
 
+## v1.3.0 — Google Play 배포용 `play` / `full` 플레이버 분리 & 서명된 Release `.aab`
+### 변경 내용
+1. **Gradle Product Flavors 분리 (`play` vs `full`)**
+   - `play` 플레이버 (`BuildConfig.ENABLE_ACCESSIBILITY = false`): Google Play 프로덕션 심사 통과를 위해 `AccessibilityService`(`PetAccessibilityService`, `BIND_ACCESSIBILITY_SERVICE`, `accessibility_service_config.xml`)를 **코드·리소스·매니페스트에서 완전히 제거**하고 no-op `ScreenInspectorBridge`를 주입.
+   - `play`에서도 나머지 핵심 기능 전부 유지: 3종 고양이, 모든 화면 항상 표시 / 선택 앱 필터(`UsageStatsManager`), Z Flip 보조 디스플레이 바깥화면, 2D 중력·기울기·흔들기 물리 엔진, 4면 고양이 착지 반사, 상태바 상단 벽타기, 물어뜯기 등장 효과, 가상 아이콘 던지기, 말풍선 훔쳐보기, 최근 앱 스와이프 완전 종료(`stopWithTask` + `onTaskRemoved`), 랙 최적화.
+   - `full` 플레이버 (`BuildConfig.ENABLE_ACCESSIBILITY = true`): `src/full/`에 `PetAccessibilityService`와 전용 매니페스트를 유지해 사이드로드/개인 테스트 시 실제 앱 아이콘 클릭 차단·앱 발판 착지 기능 그대로 사용 가능.
+2. **Release 서명 & R8 최적화 빌드 (`bundlePlayRelease`)**
+   - `isMinifyEnabled = true`, `isShrinkResources = true` + `proguard-rules.pro` 적용.
+   - 로컬 `signing/keystore.properties`(git 제외)를 통한 Release 서명 자동 구성 및 `jarsigner -verify` 검증 완료.
+
+### 왜 이렇게 설계했는가? (Why)
+- Google Play 스토어는 장애인 보조 목적이 아닌 앱의 `AccessibilityService` 선언을 프로덕션 심사에서 엄격히 반려합니다.
+- `src/play`와 `src/full`로 `ScreenInspectorBridge`를 깔끔하게 분리해 두면, Play 스토어에는 정책 100% 준수 `.aab`를 올리면서도 개인 기기·유튜브 시연용 `full` 빌드도 같은 저장소에서 동시에 유지할 수 있습니다.
+
+---
+
+
 ## v1.2.1 — 4면 고양이 착지 반사(Cat Righting Reflex), 랙 전면 최적화, 제한된 설정 바로가기
 ### 변경 내용
 1. **랙(버벅임) 전면 최적화**

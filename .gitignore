@@ -1,5 +1,6 @@
 # Android / Gradle
 AndroidProject/.gradle/
+AndroidProject/.kotlin/
 AndroidProject/build/
 AndroidProject/app/build/
 AndroidProject/local.properties
@@ -7,8 +8,14 @@ AndroidProject/.idea/
 *.iml
 *.apk
 *.aab
+
+# Release Signing (NEVER commit!)
+signing/
 *.keystore
 *.jks
+keystore.properties
+
+# OS / Python
 .DS_Store
 __pycache__/
 *.pyc

@@ -37,14 +37,22 @@
 | `v0.3.0` | 설정 우선 `MainActivity`, 캐릭터 선택, 나올 앱 선택기(`<queries>`, 미선택 시 미표시), 선택적 `PACKAGE_USAGE_STATS`, 장난 감도 |
 | `v0.4.0` | 2-레이어 임시 풀스크린 `EffectOverlayView` (물어뜯기 등장, 아이콘 던지기, 말풍선) + 미리보기 버튼 |
 | `v1.0.0` | `README.md`, `CHANGELOG.md`, `TROUBLESHOOTING.md` 문서화 및 Gradle `assembleDebug` 빌드 검증 완료 |
+| `v1.1.0` | 모든 화면 항상 표시 & UsageStats 수정, Galaxy Z Flip 바깥화면(세컨더리 디스플레이), 접근성 실제 아이콘 던지기+6초 클릭 차단, 최근 앱 스와이프 완전 종료, 앱 상단 벽타기 |
+| `v1.2.0` | 2D 중력·좌우 기울기·흔들기 물리 엔진(`SensorManager`) 및 정리된 앱 아이콘/UI 발판 올라타기 |
+| `v1.2.1` | Binder IPC 캐싱·`SENSOR_DELAY_UI`·접근성 600ms 디바운스 랙 최적화, 4면 고양이 착지 반사(Cat Righting Reflex), 앱 정보 바로가기 |
+| `v1.3.0` | Google Play 심사 통과용 `play` 플레이버(접근성 완전 제거) / `full` 플레이버 분리 및 서명된 Release `.aab` 빌드 구성 |
 
 ## 빌드 방법
 
 ```bash
 cd AndroidProject
-# Android SDK 경로가 local.properties 또는 ANDROID_HOME에 설정되어 있어야 합니다.
-gradle assembleDebug
-# 생성된 APK: AndroidProject/app/build/outputs/apk/debug/app-debug.apk
+# Google Play 심사 통과용 (접근성 완전 제거) Release AAB 빌드:
+gradle bundlePlayRelease
+# 출력: AndroidProject/app/build/outputs/bundle/playRelease/app-play-release.aab
+
+# 전체 기능(접근성 기반 실제 아이콘 클릭 차단·앱 발판 포함) Debug APK 빌드:
+gradle assembleFullDebug
+# 출력: AndroidProject/app/build/outputs/apk/full/debug/app-full-debug.apk
 ```
 
 ## 캐릭터 리소스 교체 방법 (Unity / Aseprite 연동)

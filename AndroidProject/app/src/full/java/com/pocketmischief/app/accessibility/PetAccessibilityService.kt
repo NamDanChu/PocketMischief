@@ -14,19 +14,6 @@ import com.pocketmischief.app.detection.AppUsageDetector
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
-data class DetectedAppIcon(
-    val label: String,
-    val packageName: String,
-    val bounds: Rect
-)
-
-data class PlatformLedge(
-    val left: Int,
-    val right: Int,
-    val topY: Int,
-    val label: String = ""
-)
-
 /**
  * Lightweight, heavily debounced AccessibilityService (v1.2.1):
  * - Ignores own package events completely

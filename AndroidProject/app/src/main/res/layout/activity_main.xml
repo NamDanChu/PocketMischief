@@ -37,7 +37,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="화면 위 장난꾸러기 고양이 설정 (v1.2.1)"
+                    android:text="화면 위 장난꾸러기 고양이 설정 (v1.3.0)"
                     android:textColor="@color/pm_text_sub"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -209,7 +209,13 @@
                 android:layout_marginVertical="4dp"
                 android:background="@color/pm_border" />
 
-            <!-- Accessibility Permission (Optional - Real Icon Throw + App Top Bar Climb) -->
+            <!-- Accessibility Permission (Full flavor only; hidden in Play flavor) -->
+            <LinearLayout
+                android:id="@+id/accessibilityPermSection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -283,6 +289,7 @@
                 android:layout_height="1dp"
                 android:layout_marginVertical="4dp"
                 android:background="@color/pm_border" />
+            </LinearLayout>
 
             <!-- Notification Permission (Optional) -->
             <LinearLayout
@@ -645,7 +652,13 @@
                 android:layout_marginVertical="4dp"
                 android:background="@color/pm_border" />
 
-            <!-- Organized App Icon / UI Platform Landing -->
+            <!-- Organized App Icon / UI Platform Landing (Full flavor only) -->
+            <LinearLayout
+                android:id="@+id/appPlatformsSection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -686,6 +699,7 @@
                 android:layout_height="1dp"
                 android:layout_marginVertical="4dp"
                 android:background="@color/pm_border" />
+            </LinearLayout>
 
             <!-- Wall Climb & Top Bar Ride -->
             <LinearLayout
@@ -738,6 +752,7 @@
                 android:paddingVertical="6dp">
 
                 <TextView
+                    android:id="@+id/tvThrowIconLabel"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
