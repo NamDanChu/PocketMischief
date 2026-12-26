@@ -38,6 +38,7 @@ class OverlayManager(private val context: Context) {
     private var coverPetView: PetOverlayView? = null
     private var coverPetParams: WindowManager.LayoutParams? = null
 
+    private var cachedSafeBounds: Rect? = null
     private var maxObservedWidthDp: Int = 0
     private var isFoldableDeviceDetected: Boolean = false
 
@@ -45,6 +46,13 @@ class OverlayManager(private val context: Context) {
         get() = (96 * context.resources.displayMetrics.density).toInt()
 
     fun getSafeBounds(): Rect {
+        cachedSafeBounds?.let { return it }
+        val computed = computeSafeBounds()
+        cachedSafeBounds = computed
+        return computed
+    }
+
+    private fun computeSafeBounds(): Rect {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val metrics = windowManager.currentWindowMetrics
             val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
@@ -86,6 +94,7 @@ class OverlayManager(private val context: Context) {
 
     fun attachPet(view: PetOverlayView) {
         if (petView != null) detachPet()
+        cachedSafeBounds = computeSafeBounds()
         val bounds = getSafeBounds()
         val size = petSizePx
         val params = WindowManager.LayoutParams(
@@ -172,6 +181,7 @@ class OverlayManager(private val context: Context) {
     }
 
     fun onDisplayMetricsChanged() {
+        cachedSafeBounds = computeSafeBounds()
         val v = petView ?: return
         val p = petParams ?: return
         val newSize = petSizePx

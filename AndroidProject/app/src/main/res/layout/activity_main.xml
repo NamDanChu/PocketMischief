@@ -37,7 +37,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="화면 위 장난꾸러기 고양이 설정 (v1.2.0)"
+                    android:text="화면 위 장난꾸러기 고양이 설정 (v1.2.1)"
                     android:textColor="@color/pm_text_sub"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -249,6 +249,33 @@
                     android:paddingHorizontal="12dp"
                     android:text="설정"
                     android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:layout_marginBottom="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="제한된 설정으로 제어됨이 뜨면 앱 정보 &gt; 우측 상단 ⋮ &gt; 제한된 설정 허용 후 다시 켜주세요"
+                    android:textColor="@color/pm_warn_text"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnOpenAppInfo"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="8dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="앱 정보 열기"
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <View

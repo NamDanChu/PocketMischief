@@ -3,6 +3,8 @@ package com.pocketmischief.app.accessibility
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
@@ -26,40 +28,66 @@ data class PlatformLedge(
 )
 
 /**
- * Optional AccessibilityService used ONLY for:
- * 1) Detecting real visible app icon bounds on screen (real icon throw + temporary click-block).
- * 2) Detecting the active app's top toolbar/header ledge Y coordinate (wall-climb target).
- * 3) Detecting standable horizontal UI platforms (organized app icon rows, widgets, folders,
- *    in-app cards & headers) so the cat can stand, walk, and land on them under 2D gravity!
+ * Lightweight, heavily debounced AccessibilityService (v1.2.1):
+ * - Ignores own package events completely
+ * - Debounces/throttles tree scanning to at most once every 600ms
+ * - Caps traversal at depth <= 10 and nodes <= 120 to prevent UI lag
  */
 class PetAccessibilityService : AccessibilityService() {
 
+    private val handler = Handler(Looper.getMainLooper())
     private var lastScanMs = 0L
+    private var scanScheduled = false
     private var launcherLabelToPkg: Map<String, String> = emptyMap()
     private var lastLauncherRefreshMs = 0L
 
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        isConnected = true
-        refreshLauncherMap()
-        scanCurrentWindow()
-    }
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
+    private val debouncedScanRunnable = Runnable {
+        scanScheduled = false
         val now = SystemClock.uptimeMillis()
-        if (now - lastScanMs < SCAN_THROTTLE_MS) return
         lastScanMs = now
-
-        if (now - lastLauncherRefreshMs > 60_000L || launcherLabelToPkg.isEmpty()) {
+        if (now - lastLauncherRefreshMs > 120_000L || launcherLabelToPkg.isEmpty()) {
             refreshLauncherMap()
         }
         scanCurrentWindow()
     }
 
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        isConnected = true
+        refreshLauncherMap()
+        scheduleScan(0L)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        val pkg = event.packageName?.toString()
+        // Ignore our own overlay/settings events to avoid feedback loops & lag
+        if (pkg == packageName) return
+
+        val now = SystemClock.uptimeMillis()
+        val elapsed = now - lastScanMs
+        if (elapsed >= SCAN_DEBOUNCE_MS) {
+            scheduleScan(0L)
+        } else if (!scanScheduled) {
+            scheduleScan(SCAN_DEBOUNCE_MS - elapsed)
+        }
+    }
+
+    private fun scheduleScan(delayMs: Long) {
+        handler.removeCallbacks(debouncedScanRunnable)
+        scanScheduled = true
+        if (delayMs <= 0L) {
+            handler.post(debouncedScanRunnable)
+        } else {
+            handler.postDelayed(debouncedScanRunnable, delayMs)
+        }
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        scanScheduled = false
         isConnected = false
         detectedIconsRef.set(emptyList())
         detectedPlatformsRef.set(emptyList())
@@ -86,6 +114,11 @@ class PetAccessibilityService : AccessibilityService() {
     private fun scanCurrentWindow() {
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString()
+        if (pkg == packageName) {
+            @Suppress("DEPRECATION")
+            root.recycle()
+            return
+        }
         activeWindowPackageRef.set(pkg)
 
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
@@ -107,29 +140,40 @@ class PetAccessibilityService : AccessibilityService() {
         val seenIconKeys = HashSet<String>()
         var bestTopLedgeY: Int? = null
         var visited = 0
+        val tempRect = Rect()
 
         val isLauncher = pkg?.lowercase()?.let {
             it.contains("launcher") || it.contains("home") || it.contains("trebuchet")
         } ?: false
 
         fun traverse(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 14 || visited > 280) return
+            if (node == null || depth > MAX_DEPTH || visited >= MAX_NODES) return
             visited++
 
-            val rect = Rect()
-            node.getBoundsInScreen(rect)
-            val w = rect.width()
-            val h = rect.height()
-            val onScreen = rect.left >= -8 && rect.top >= 0 && rect.right <= screenW + 8 && rect.bottom <= screenH + 8
+            node.getBoundsInScreen(tempRect)
+            val l = tempRect.left
+            val t = tempRect.top
+            val r = tempRect.right
+            val b = tempRect.bottom
+            val w = r - l
+            val h = b - t
+            val onScreen = l >= -8 && t >= 0 && r <= screenW + 8 && b <= screenH + 8
 
             if (onScreen && w > 0 && h > 0) {
                 var matchedIcon = false
-                // 1) Detect clickable launcher app icons
                 if (w in minIconPx..maxIconPx && h in minIconPx..maxIconPx && (node.isClickable || node.parent?.isClickable == true)) {
-                    val candidates = listOfNotNull(
-                        node.text?.toString()?.trim(),
-                        node.contentDescription?.toString()?.trim()
-                    )
+                    val textStr = node.text?.toString()?.trim()
+                    val descStr = node.contentDescription?.toString()?.trim()
+                    val candidates = if (textStr != null && descStr != null) {
+                        arrayOf(textStr, descStr)
+                    } else if (textStr != null) {
+                        arrayOf(textStr)
+                    } else if (descStr != null) {
+                        arrayOf(descStr)
+                    } else {
+                        emptyArray()
+                    }
+
                     for (rawLabel in candidates) {
                         val lower = rawLabel.lowercase()
                         val matchedPkg = launcherLabelToPkg[lower]
@@ -137,11 +181,11 @@ class PetAccessibilityService : AccessibilityService() {
                                 k.length >= 2 && (lower == k || lower.startsWith("$k,") || lower.startsWith("$k "))
                             }?.value
                         if (matchedPkg != null) {
-                            val dedupKey = "$matchedPkg:${rect.left / 20}:${rect.top / 20}"
+                            val dedupKey = "$matchedPkg:${l / 20}:${t / 20}"
                             if (seenIconKeys.add(dedupKey)) {
-                                foundIcons.add(DetectedAppIcon(rawLabel, matchedPkg, Rect(rect)))
-                                if (rect.top in minPlatformTopPx..maxPlatformTopPx) {
-                                    rawPlatforms.add(PlatformLedge(rect.left, rect.right, rect.top, rawLabel))
+                                foundIcons.add(DetectedAppIcon(rawLabel, matchedPkg, Rect(l, t, r, b)))
+                                if (t in minPlatformTopPx..maxPlatformTopPx) {
+                                    rawPlatforms.add(PlatformLedge(l, r, t, rawLabel))
                                 }
                             }
                             matchedIcon = true
@@ -150,7 +194,6 @@ class PetAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                // 2) Detect active app's top toolbar / app bar / header ledge
                 val cls = node.className?.toString()?.lowercase().orEmpty()
                 val viewId = node.viewIdResourceName?.lowercase().orEmpty()
                 val isHeaderHint = cls.contains("toolbar") ||
@@ -162,25 +205,23 @@ class PetAccessibilityService : AccessibilityService() {
                     viewId.contains("top_bar")
 
                 if (w >= (screenW * 0.65f).toInt() &&
-                    rect.top in statusBarApproxPx..maxHeaderTopPx &&
+                    t in statusBarApproxPx..maxHeaderTopPx &&
                     h in minHeaderHeightPx..maxHeaderHeightPx
                 ) {
                     if (isHeaderHint) {
-                        val candidateY = rect.bottom
-                        if (bestTopLedgeY == null || candidateY < bestTopLedgeY!!) {
-                            bestTopLedgeY = candidateY
+                        if (bestTopLedgeY == null || b < bestTopLedgeY!!) {
+                            bestTopLedgeY = b
                         }
-                        if (rect.bottom in minPlatformTopPx..maxPlatformTopPx) {
-                            rawPlatforms.add(PlatformLedge(rect.left, rect.right, rect.bottom, "toolbar"))
+                        if (b in minPlatformTopPx..maxPlatformTopPx) {
+                            rawPlatforms.add(PlatformLedge(l, r, b, "toolbar"))
                         }
                     } else if (bestTopLedgeY == null && depth <= 5) {
-                        bestTopLedgeY = rect.bottom
+                        bestTopLedgeY = b
                     }
                 }
 
-                // 3) Collect standable UI platforms (folders, widgets on home; cards/containers inside apps)
                 if (!matchedIcon &&
-                    rect.top in minPlatformTopPx..maxPlatformTopPx &&
+                    t in minPlatformTopPx..maxPlatformTopPx &&
                     w >= minPlatformWidthPx &&
                     h >= minPlatformHeightPx &&
                     h <= (screenH * 0.65f).toInt()
@@ -203,10 +244,9 @@ class PetAccessibilityService : AccessibilityService() {
                     if (isFolderOrWidget || isAppCardOrShelf) {
                         rawPlatforms.add(
                             PlatformLedge(
-                                left = rect.left.coerceAtLeast(0),
-                                right = rect.right.coerceAtMost(screenW),
-                                topY = rect.top,
-                                label = node.text?.toString()?.take(16).orEmpty()
+                                left = l.coerceAtLeast(0),
+                                right = r.coerceAtMost(screenW),
+                                topY = t
                             )
                         )
                     }
@@ -215,7 +255,7 @@ class PetAccessibilityService : AccessibilityService() {
 
             val childCount = node.childCount
             for (i in 0 until childCount) {
-                if (visited > 280) break
+                if (visited >= MAX_NODES) break
                 val child = node.getChild(i)
                 traverse(child, depth + 1)
                 @Suppress("DEPRECATION")
@@ -230,10 +270,9 @@ class PetAccessibilityService : AccessibilityService() {
                     it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive
                 }
                 if (appWin != null) {
-                    val winBounds = Rect()
-                    appWin.getBoundsInScreen(winBounds)
-                    if (winBounds.top >= statusBarApproxPx) {
-                        bestTopLedgeY = winBounds.top + (52f * density).toInt()
+                    appWin.getBoundsInScreen(tempRect)
+                    if (tempRect.top >= statusBarApproxPx) {
+                        bestTopLedgeY = tempRect.top + (52f * density).toInt()
                     }
                 }
             }
@@ -253,10 +292,6 @@ class PetAccessibilityService : AccessibilityService() {
         detectedTopLedgeYRef.set(bestTopLedgeY)
     }
 
-    /**
-     * Merges adjacent/overlapping ledges on the same visual row so an organized row of
-     * home-screen app icons behaves like a smooth continuous shelf the cat can walk across.
-     */
     private fun mergeRowPlatforms(
         raw: List<PlatformLedge>,
         yTolerancePx: Int,
@@ -291,8 +326,10 @@ class PetAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val SCAN_THROTTLE_MS = 350L
-        private const val MAX_PLATFORMS = 24
+        private const val SCAN_DEBOUNCE_MS = 600L
+        private const val MAX_DEPTH = 10
+        private const val MAX_NODES = 120
+        private const val MAX_PLATFORMS = 20
 
         @Volatile
         var isConnected: Boolean = false

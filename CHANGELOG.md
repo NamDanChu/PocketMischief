@@ -4,6 +4,27 @@
 
 ---
 
+## v1.2.1 — 4면 고양이 착지 반사(Cat Righting Reflex), 랙 전면 최적화, 제한된 설정 바로가기
+### 변경 내용
+1. **랙(버벅임) 전면 최적화**
+   - **Binder IPC 제거**: `OverlayManager.getSafeBounds()` 결과를 캐싱(`cachedSafeBounds`, 화면 변경 시에만 갱신)하고, `PetOverlayService.onSensorChanged()`에서 매 이벤트마다 `DisplayManager.getDisplay().rotation`을 호출하던 IPC를 `cachedDisplayRotation` 캐시로 교체.
+   - **`updateViewLayout()` 최소화**: 30fps(`33ms`) 물리 루프에서 실제 좌표가 변경(`result.moved`)되었을 때만 `WindowManager.updateViewLayout()`을 호출하고, 착지 후 정지 상태일 때는 fast-path로 즉시 스킵.
+   - **센서 부하 절감**: `SENSOR_DELAY_GAME` → `SENSOR_DELAY_UI`로 낮추고, `onSensorChanged()` 내부를 zero-allocation / 제곱거리 비교(`magSq > SHAKE_THRESHOLD_SQ`)로 경량화.
+   - **접근성 트리 탐색 디바운스**: `PetAccessibilityService`에서 자기 앱(`com.pocketmischief.app`) 이벤트를 완전 무시하고, `Handler` 기반 **600ms 디바운스** + 탐색 상한(**깊이 10, 노드 120개**)을 적용.
+   - **스마트 `invalidate()`**: 프레임이 넘어가거나 회전 각도가 `1°` 이상 변했을 때만 뷰를 다시 그림.
+2. **4면 고양이 착지 반사 (`LandingSurface`: `BOTTOM / LEFT / RIGHT / TOP`)**
+   - 폰을 좌·우·거꾸로 어느 방향으로 돌려도 중력 벡터 `(gx, gy)`의 주 방향을 즉시 판별해 목표 각도(`0° / 90° / -90° / 180°`)로 **공중에서 빠르게 회전(틱당 28°, 90° 회전에 약 105ms)**시켜, 벽에 부딪히기 전에 항상 발부터 착지하도록 구현.
+   - 4개 벽면 모두에 착지(`isGrounded = true`) 및 해당 벽면을 따라 걷기(`BOTTOM/TOP`은 가로, `LEFT/RIGHT`는 세로) 지원, 벽 충돌 시 떨림/과도한 바운스 제거.
+3. **Android 13+ 제한된 설정 허용 바로가기**
+   - 접근성 권한 카드 아래에 **"앱 정보 열기"** 버튼(`ACTION_APPLICATION_DETAILS_SETTINGS`)과 안내 문구 추가.
+
+### 왜 이렇게 설계했는가? (Why)
+- Android 오버레이에서 `WindowManager.currentWindowMetrics`나 `Display.rotation`을 매 프레임/센서 이벤트마다 부르면 시스템 서버(`WindowManagerService`)와 초당 수십~수백 번 Binder IPC가 발생해 기기 전체 UI가 버벅입니다. 이를 이벤트 기반 캐시로 바꾸고 정지 시 `updateViewLayout()`을 완전히 건너뛰면 체감 랙이 극적으로 사라집니다.
+- 고양이가 옆면이나 머리로 벽에 부딪히면 부자연스럽기 때문에, 실제 고양이의 "공중 회전 착지 반사(Cat Righting Reflex)"처럼 중력 방향이 바뀐 순간 최단 각도로 빠르게 회전해 4면 어디든 발부터 안착하도록 설계했습니다.
+
+---
+
+
 ## v1.2.0 — 2D 중력·기울기·흔들기 물리 엔진 & 앱 아이콘/UI 발판 올라타기
 ### 변경 내용
 1. **멀티 플랫폼 발판 인식 (`PetAccessibilityService.getDetectedPlatforms()`)**

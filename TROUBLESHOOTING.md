@@ -183,3 +183,15 @@
   - 폰을 약 15~20도 이상 좌우로 기울이면 데드존을 넘어 자연스럽게 미끄러집니다.
   - 흔들기는 손목 스냅으로 짧고 빠르게 한 번 흔들면 `13.5 m/s²`를 넘어 즉시 발판에서 튕겨 나갑니다.
   - 정적인 모드(중력 없이 자유롭게 떠다니는 기존 방식)를 원하면 **중력 · 기울기 · 흔들기 물리 엔진** 스위치를 OFF로 전환하세요.
+
+---
+
+## 16. (v1.2.1 실기기 사례) 중력 물리 + 접근성 실행 시 기기 전체가 버벅이고(랙) 고양이가 벽에 옆으로 부딪힘
+- **증상**: 중력 물리 엔진과 접근성 서비스를 켠 상태에서 화면을 돌리거나 스크롤할 때 랙이 걸리고, 폰을 옆으로 돌리면 고양이가 발을 돌리지 못한 채 벽에 부딪힘.
+- **근본 원인**:
+  1. 33ms 물리 루프마다 `windowManager.currentWindowMetrics`, 센서 이벤트(`SENSOR_DELAY_GAME`)마다 `display.rotation` Binder IPC가 반복 호출됨.
+  2. 정지 상태에서도 `updateViewLayout()`이 호출되고, `AccessibilityService`가 빠른 스크롤 중 자기 앱/시스템 이벤트를 과도하게 순회함.
+  3. 기존 물리 엔진이 바닥(`BOTTOM`) 착지만 처리해 좌/우/천장 벽면 회전 착지가 없었음.
+- **해결 방법 (v1.2.1)**:
+  - `cachedSafeBounds`·`cachedDisplayRotation` 캐싱, `SENSOR_DELAY_UI`, 정지 시 fast-path 스킵, `PetAccessibilityService` 자기 패키지 무시 + 600ms 디바운스 + depth 10 / 120 노드 제한.
+  - `LandingSurface(BOTTOM/LEFT/RIGHT/TOP)` 기반 **4면 고양이 착지 반사**(틱당 28° 최단 각도 선행 회전) 구현.

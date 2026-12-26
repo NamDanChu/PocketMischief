@@ -6,21 +6,31 @@ import com.pocketmischief.app.accessibility.PlatformLedge
 import kotlin.math.abs
 import kotlin.random.Random
 
+enum class LandingSurface(val targetRotationDeg: Float) {
+    BOTTOM(0f),
+    LEFT(90f),
+    RIGHT(-90f),
+    TOP(180f)
+}
+
 data class PhysicsStepResult(
     val newX: Int,
     val newY: Int,
+    val moved: Boolean,
+    val rotationDeg: Float,
+    val surface: LandingSurface,
     val isGrounded: Boolean,
     val justLanded: Boolean,
-    val hitHorizontalEdge: Boolean,
-    val isSlidingFromTilt: Boolean,
-    val isAirborneFromShake: Boolean
+    val hitEdge: Boolean
 )
 
 /**
- * Lightweight 2D Platformer Physics Engine for Pocket Mischief:
- * - Real gravity & left/right phone tilt mapped from Sensor.TYPE_GRAVITY (rotation-aware)
- * - Shake impulse detection that knocks the cat off ledges
- * - One-way platform collision against organized app icon rows / widgets / UI cards
+ * v1.2.1 4-Wall Cat Righting Reflex Physics Engine:
+ * - Continuously determines dominant gravity wall (BOTTOM, LEFT, RIGHT, TOP)
+ * - Rapidly right-rotates the cat in mid-air (~28 deg / 33ms tick = 90 deg in ~105ms)
+ *   so the cat ALWAYS lands feet-first before touching any wall!
+ * - Supports grounding and walking on ALL 4 walls + organized app icon platforms on BOTTOM
+ * - Zero violent wall jitter/bouncing; skips updates when grounded and stationary
  */
 class PetPhysicsEngine(private val density: Float) {
 
@@ -30,13 +40,18 @@ class PetPhysicsEngine(private val density: Float) {
         private set
     var isGrounded: Boolean = false
         private set
+    var currentSurface: LandingSurface = LandingSurface.BOTTOM
+        private set
+    var currentRotationDeg: Float = 0f
+        private set
     var currentLedge: PlatformLedge? = null
         private set
     var isShakenAirborne: Boolean = false
         private set
 
-    // Screen-space gravity in m/s^2 (default upright phone: gx=0, gy=+9.81 downward)
+    @Volatile
     private var gx: Float = 0f
+    @Volatile
     private var gy: Float = 9.81f
 
     fun updateSensorGravity(sensorX: Float, sensorY: Float, displayRotation: Int) {
@@ -65,19 +80,39 @@ class PetPhysicsEngine(private val density: Float) {
     }
 
     fun applyShakeImpulse(linearAx: Float, linearAy: Float) {
-        val dirX = when {
-            abs(linearAx) > 2.0f -> if (linearAx > 0f) -1f else 1f
-            else -> if (Random.nextBoolean()) 1f else -1f
+        val randSign = if (Random.nextBoolean()) 1f else -1f
+        val impulse = 520f * density
+        when (currentSurface) {
+            LandingSurface.BOTTOM -> {
+                vy = -impulse
+                vx += (if (abs(linearAx) > 2f) -linearAx * 35f else randSign * 320f) * density
+            }
+            LandingSurface.TOP -> {
+                vy = impulse
+                vx += randSign * 320f * density
+            }
+            LandingSurface.LEFT -> {
+                vx = impulse
+                vy += randSign * 320f * density
+            }
+            LandingSurface.RIGHT -> {
+                vx = -impulse
+                vy += randSign * 320f * density
+            }
         }
-        vy = -(560f * density) - (abs(linearAy).coerceAtMost(10f) * 18f * density)
-        vx += dirX * (380f * density)
         isGrounded = false
         currentLedge = null
         isShakenAirborne = true
     }
 
     fun applyJumpImpulse() {
-        vy = -(500f * density)
+        val jumpSpeed = 480f * density
+        when (currentSurface) {
+            LandingSurface.BOTTOM -> vy = -jumpSpeed
+            LandingSurface.TOP -> vy = jumpSpeed
+            LandingSurface.LEFT -> vx = jumpSpeed
+            LandingSurface.RIGHT -> vx = -jumpSpeed
+        }
         isGrounded = false
         currentLedge = null
     }
@@ -96,6 +131,27 @@ class PetPhysicsEngine(private val density: Float) {
         isShakenAirborne = false
     }
 
+    private fun computeTargetSurface(curGx: Float, curGy: Float): LandingSurface {
+        return if (abs(curGy) >= abs(curGx)) {
+            if (curGy >= 0f) LandingSurface.BOTTOM else LandingSurface.TOP
+        } else {
+            if (curGx < 0f) LandingSurface.LEFT else LandingSurface.RIGHT
+        }
+    }
+
+    private fun stepAngleShortest(current: Float, target: Float, maxStepDeg: Float): Float {
+        var diff = ((target - current + 540f) % 360f) - 180f
+        if (diff < -180f) diff += 360f
+        return if (abs(diff) <= maxStepDeg) {
+            target
+        } else {
+            var next = current + (if (diff > 0f) maxStepDeg else -maxStepDeg)
+            if (next > 180f) next -= 360f
+            if (next < -180f) next += 360f
+            next
+        }
+    }
+
     fun step(
         dtSec: Float,
         curX: Int,
@@ -104,109 +160,158 @@ class PetPhysicsEngine(private val density: Float) {
         petH: Int,
         safeBounds: Rect,
         platforms: List<PlatformLedge>,
-        usePlatforms: Boolean,
-        walkDxPx: Int = 0
+        usePlatforms: Boolean
     ): PhysicsStepResult {
-        val dt = dtSec.coerceIn(0.008f, 0.06f)
+        val dt = dtSec.coerceIn(0.01f, 0.05f)
+        val curGx = gx
+        val curGy = gy
         val wasGrounded = isGrounded
 
-        // Apply deadzone to horizontal tilt so holding phone normally doesn't cause jittery sliding
-        val effectiveGx = if (abs(gx) > TILT_DEADZONE) {
-            (gx - (if (gx > 0f) TILT_DEADZONE else -TILT_DEADZONE))
-        } else {
-            0f
+        // 1. Determine dominant gravity wall & perform pre-impact Cat Righting Reflex!
+        val targetSurface = computeTargetSurface(curGx, curGy)
+        if (targetSurface != currentSurface) {
+            // Gravity direction shifted to a new wall -> detach cleanly so cat falls & rights itself
+            isGrounded = false
+            currentLedge = null
+            currentSurface = targetSurface
         }
-        // Keep downward pull positive when phone is mostly flat/upright, or follow upside-down tilt
-        val effectiveGy = if (abs(gy) < 1.2f) 4.5f else gy
+        // Fast shortest-angle turn (~28 deg/tick -> 90 deg in ~105ms, well before hitting any wall!)
+        currentRotationDeg = stepAngleShortest(
+            currentRotationDeg,
+            currentSurface.targetRotationDeg,
+            RIGHTING_DEG_PER_TICK
+        )
 
-        val accelScale = 210f * density
-        vx += effectiveGx * accelScale * dt
-        vy += effectiveGy * accelScale * dt
+        // 2. Compute effective 2D gravity with deadzone on the tangential axis
+        val effGx: Float
+        val effGy: Float
+        when (currentSurface) {
+            LandingSurface.BOTTOM, LandingSurface.TOP -> {
+                effGx = applyDeadzone(curGx, TANGENTIAL_DEADZONE)
+                effGy = if (abs(curGy) < 1.2f) (if (currentSurface == LandingSurface.BOTTOM) 4.5f else -4.5f) else curGy
+            }
+            LandingSurface.LEFT, LandingSurface.RIGHT -> {
+                effGx = if (abs(curGx) < 1.2f) (if (currentSurface == LandingSurface.RIGHT) 4.5f else -4.5f) else curGx
+                effGy = applyDeadzone(curGy, TANGENTIAL_DEADZONE)
+            }
+        }
 
-        // Friction when grounded, mild air drag when airborne
-        val damping = if (isGrounded) 0.84f else 0.96f
-        vx *= damping
+        // Fast-path: if already grounded, stationary, no tangential tilt, and upright on target wall -> skip!
+        if (isGrounded &&
+            abs(vx) < 2f && abs(vy) < 2f &&
+            effGx == 0f && (currentSurface == LandingSurface.BOTTOM || currentSurface == LandingSurface.TOP) &&
+            abs(currentRotationDeg - currentSurface.targetRotationDeg) < 0.5f &&
+            currentLedge == null
+        ) {
+            return PhysicsStepResult(
+                newX = curX,
+                newY = curY,
+                moved = false,
+                rotationDeg = currentRotationDeg,
+                surface = currentSurface,
+                isGrounded = true,
+                justLanded = false,
+                hitEdge = false
+            )
+        }
 
-        val maxVx = 780f * density
-        val maxVy = 1150f * density
-        vx = vx.coerceIn(-maxVx, maxVx)
-        vy = vy.coerceIn(-maxVy, maxVy)
+        val accelScale = 205f * density
+        vx += effGx * accelScale * dt
+        vy += effGy * accelScale * dt
+
+        // Tangential friction when grounded, gentle air drag when airborne
+        val damping = if (isGrounded) 0.80f else 0.96f
+        when (currentSurface) {
+            LandingSurface.BOTTOM, LandingSurface.TOP -> vx *= damping
+            LandingSurface.LEFT, LandingSurface.RIGHT -> vy *= damping
+        }
+
+        val maxSpeed = 980f * density
+        vx = vx.coerceIn(-maxSpeed, maxSpeed)
+        vy = vy.coerceIn(-maxSpeed, maxSpeed)
 
         val prevBottom = curY + petH
-        var nextX = curX + (vx * dt).toInt() + walkDxPx
+        var nextX = curX + (vx * dt).toInt()
         var nextY = curY + (vy * dt).toInt()
 
-        // Horizontal screen wall clamping
         val minX = safeBounds.left
         val maxX = (safeBounds.right - petW).coerceAtLeast(minX)
-        var hitHorizontalEdge = false
-        if (nextX < minX) {
-            nextX = minX
-            vx = -vx * 0.25f
-            hitHorizontalEdge = true
-        } else if (nextX > maxX) {
-            nextX = maxX
-            vx = -vx * 0.25f
-            hitHorizontalEdge = true
-        }
+        val minY = safeBounds.top
+        val maxY = (safeBounds.bottom - petH).coerceAtLeast(minY)
 
-        // Ceiling clamping
-        if (nextY < safeBounds.top) {
-            nextY = safeBounds.top
-            if (vy < 0f) vy = 0f
-        }
-
-        // Check if still supported by current ledge (if walked/slid off edge, start falling!)
-        val footInset = (petW * 0.24f).toInt()
-        val footLeft = nextX + footInset
-        val footRight = nextX + petW - footInset
-        val nextBottom = nextY + petH
-        val snapTol = (14f * density).toInt()
-
-        var landedNow = false
         var groundedNow = false
+        var landedNow = false
         var landedLedge: PlatformLedge? = null
+        var hitEdge = false
 
-        // One-way platform landing check (only when falling or standing: vy >= 0)
-        if (usePlatforms && vy >= 0f && platforms.isNotEmpty()) {
+        // 3. One-way Platform Ledges (when gravity pulls downward toward BOTTOM)
+        if (usePlatforms && currentSurface == LandingSurface.BOTTOM && vy >= 0f && platforms.isNotEmpty()) {
+            val footInset = (petW * 0.24f).toInt()
+            val footLeft = nextX + footInset
+            val footRight = nextX + petW - footInset
+            val nextBottom = nextY + petH
+            val snapTol = (14f * density).toInt()
+
             var bestLedge: PlatformLedge? = null
             for (ledge in platforms) {
-                val overlapsX = footRight >= ledge.left && footLeft <= ledge.right
-                if (!overlapsX) continue
-                val crossedTop = prevBottom <= ledge.topY + snapTol && nextBottom >= ledge.topY
-                if (crossedTop) {
+                if (footRight >= ledge.left && footLeft <= ledge.right &&
+                    prevBottom <= ledge.topY + snapTol && nextBottom >= ledge.topY
+                ) {
                     if (bestLedge == null || ledge.topY < bestLedge.topY) {
                         bestLedge = ledge
                     }
                 }
             }
             if (bestLedge != null) {
-                nextY = (bestLedge.topY - petH).coerceAtLeast(safeBounds.top)
-                if (vy > 480f * density) {
-                    // Subtle cute bounce on hard landing
-                    vy = -vy * 0.20f
-                    groundedNow = false
-                } else {
-                    vy = 0f
-                    groundedNow = true
-                    landedLedge = bestLedge
-                    landedNow = !wasGrounded
-                }
+                nextY = (bestLedge.topY - petH).coerceIn(minY, maxY)
+                vy = 0f
+                groundedNow = true
+                landedLedge = bestLedge
+                landedNow = !wasGrounded
+                // Snap angle cleanly on landing
+                currentRotationDeg = currentSurface.targetRotationDeg
             }
         }
 
-        // Floor collision (safeBounds.bottom)
-        val maxY = (safeBounds.bottom - petH).coerceAtLeast(safeBounds.top)
-        if (nextY >= maxY) {
-            nextY = maxY
-            if (vy > 520f * density) {
-                vy = -vy * 0.22f
-                groundedNow = false
-            } else {
-                vy = 0f
+        // 4. 4-Wall Boundary Clamping + Feet-First Landing on ALL 4 Surfaces!
+        if (nextX <= minX) {
+            nextX = minX
+            vx = 0f
+            hitEdge = true
+            if (currentSurface == LandingSurface.LEFT) {
                 groundedNow = true
-                landedLedge = null
                 landedNow = !wasGrounded
+                currentRotationDeg = currentSurface.targetRotationDeg
+            }
+        } else if (nextX >= maxX) {
+            nextX = maxX
+            vx = 0f
+            hitEdge = true
+            if (currentSurface == LandingSurface.RIGHT) {
+                groundedNow = true
+                landedNow = !wasGrounded
+                currentRotationDeg = currentSurface.targetRotationDeg
+            }
+        }
+
+        if (nextY <= minY) {
+            nextY = minY
+            vy = 0f
+            hitEdge = true
+            if (currentSurface == LandingSurface.TOP) {
+                groundedNow = true
+                landedNow = !wasGrounded
+                currentRotationDeg = currentSurface.targetRotationDeg
+            }
+        } else if (nextY >= maxY) {
+            nextY = maxY
+            vy = 0f
+            hitEdge = true
+            if (currentSurface == LandingSurface.BOTTOM) {
+                groundedNow = true
+                landedNow = !wasGrounded
+                landedLedge = null
+                currentRotationDeg = currentSurface.targetRotationDeg
             }
         }
 
@@ -219,15 +324,25 @@ class PetPhysicsEngine(private val density: Float) {
         return PhysicsStepResult(
             newX = nextX,
             newY = nextY,
+            moved = (nextX != curX || nextY != curY),
+            rotationDeg = currentRotationDeg,
+            surface = currentSurface,
             isGrounded = groundedNow,
             justLanded = landedNow,
-            hitHorizontalEdge = hitHorizontalEdge,
-            isSlidingFromTilt = abs(effectiveGx) > 1.6f,
-            isAirborneFromShake = isShakenAirborne
+            hitEdge = hitEdge
         )
     }
 
+    private fun applyDeadzone(value: Float, deadzone: Float): Float {
+        return if (abs(value) > deadzone) {
+            value - (if (value > 0f) deadzone else -deadzone)
+        } else {
+            0f
+        }
+    }
+
     companion object {
-        private const val TILT_DEADZONE = 1.45f
+        private const val TANGENTIAL_DEADZONE = 1.45f
+        private const val RIGHTING_DEG_PER_TICK = 28f
     }
 }

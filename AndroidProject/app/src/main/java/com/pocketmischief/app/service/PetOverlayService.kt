@@ -41,15 +41,16 @@ import com.pocketmischief.app.overlay.OverlayManager
 import com.pocketmischief.app.overlay.PetOverlayView
 import com.pocketmischief.app.physics.PetPhysicsEngine
 import com.pocketmischief.app.settings.PetSettings
+import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * v1.2.0 Foreground Service:
- * - Real 2D Gravity, Tilt & Shake Physics Engine (Sensor.TYPE_GRAVITY + TYPE_LINEAR_ACCELERATION / ACCELEROMETER)
- * - One-way platform collision on organized app icon rows, widgets, folders, and in-app UI cards
- * - Battery-safe sensor lifecycle (registered ONLY while visible, unpaused, and screen ON)
- * - All v1.1.0 features preserved (Always-Show, Z Flip Flex Window, Real Icon Throw + 6s Blocker, stopWithTask, Wall-Climb)
+ * v1.2.1 Performance-Optimized Foreground Service with 4-Wall Cat Righting Reflex:
+ * - SENSOR_DELAY_UI + cachedDisplayRotation (zero Binder IPC / zero allocations in onSensorChanged)
+ * - Cached safeBounds in OverlayManager + updateViewLayout ONLY when (x, y) actually changes
+ * - Smart invalidate() ONLY when animation frame changes OR rotation changes >= 1 deg
+ * - 4-Wall Cat Righting Reflex so the cat always rotates feet-first before touching any wall
  */
 class PetOverlayService : Service(), SensorEventListener {
 
@@ -67,9 +68,12 @@ class PetOverlayService : Service(), SensorEventListener {
     private var fallbackAccelSensor: Sensor? = null
     private var sensorsRegistered = false
 
+    @Volatile
+    private var cachedDisplayRotation: Int = Surface.ROTATION_0
     private val filteredGravity = floatArrayOf(0f, 9.81f, 0f)
     private var lastShakeTimeMs = 0L
     private var lastPhysicsTimeMs = 0L
+    private var lastDrawnRotation = 0f
 
     private var petView: PetOverlayView? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -117,6 +121,7 @@ class PetOverlayService : Service(), SensorEventListener {
             if (finishedNonLoop) {
                 controller.onAnimationFinished()
             }
+            lastDrawnRotation = player.rotationDegrees
             petView?.invalidate()
             overlayManager.invalidateCoverPet()
             handler.postDelayed(this, player.frameDelayMs())
@@ -148,7 +153,14 @@ class PetOverlayService : Service(), SensorEventListener {
                     platforms = platforms,
                     usePlatforms = settings.appPlatformLandingEnabled
                 )
-                overlayManager.setPetPosition(result.newX, result.newY)
+                if (result.moved) {
+                    overlayManager.setPetPosition(result.newX, result.newY)
+                }
+                player.rotationDegrees = result.rotationDeg
+                if (abs(result.rotationDeg - lastDrawnRotation) >= 1f) {
+                    lastDrawnRotation = result.rotationDeg
+                    petView?.invalidate()
+                }
                 if (result.justLanded) {
                     controller.onLandedFromShake()
                 }
@@ -175,6 +187,9 @@ class PetOverlayService : Service(), SensorEventListener {
         usageDetector = AppUsageDetector(this)
         physicsEngine = PetPhysicsEngine(resources.displayMetrics.density.coerceAtLeast(1f))
 
+        displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        updateCachedDisplayRotation()
+
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         gravitySensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
         linearAccelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
@@ -199,9 +214,12 @@ class PetOverlayService : Service(), SensorEventListener {
         player.loadCharacter(loadedCharacterId)
 
         controller = CharacterController(
-            onStateChanged = { _, animName, flipX, rotationDeg ->
+            onStateChanged = { _, animName, flipX, explicitRotationDeg ->
                 player.flipHorizontal = flipX
-                player.rotationDegrees = rotationDeg
+                if (explicitRotationDeg != null) {
+                    player.rotationDegrees = explicitRotationDeg
+                    lastDrawnRotation = explicitRotationDeg
+                }
                 player.setAnimation(animName)
                 petView?.invalidate()
                 overlayManager.invalidateCoverPet()
@@ -209,6 +227,7 @@ class PetOverlayService : Service(), SensorEventListener {
             onMoveDelta = { dx, dy -> overlayManager.movePetBy(dx, dy) },
             getPetTopY = { overlayManager.getPetTopY() },
             getTargetTopBarPetY = { computeTopBarPetY() },
+            getLandingSurface = { physicsEngine.currentSurface },
             onJumpImpulse = { physicsEngine.applyJumpImpulse() },
             onTriggerLayer2Effect = { effect ->
                 if (!isPaused && isScreenOn && !hiddenByFoldCover) {
@@ -244,8 +263,6 @@ class PetOverlayService : Service(), SensorEventListener {
             addAction(Intent.ACTION_SCREEN_ON)
         }
         registerReceiver(screenReceiver, filter)
-
-        displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
         displayManager?.registerDisplayListener(displayListener, handler)
 
         settings.serviceEnabled = true
@@ -332,31 +349,33 @@ class PetOverlayService : Service(), SensorEventListener {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    // --- SensorEventListener (Gravity, Tilt & Shake) ---
+    // --- Ultra-light SensorEventListener (zero allocations, zero Binder IPC) ---
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (event == null || !settings.gravityPhysicsEnabled) return
-        val rot = getCurrentDisplayRotation()
+        val rot = cachedDisplayRotation
+        val vals = event.values
         when (event.sensor.type) {
             Sensor.TYPE_GRAVITY -> {
-                physicsEngine.updateSensorGravity(event.values[0], event.values[1], rot)
+                physicsEngine.updateSensorGravity(vals[0], vals[1], rot)
             }
             Sensor.TYPE_LINEAR_ACCELERATION -> {
-                checkShake(event.values[0], event.values[1], event.values[2])
+                checkShake(vals[0], vals[1], vals[2])
             }
             Sensor.TYPE_ACCELEROMETER -> {
                 val alpha = 0.8f
-                filteredGravity[0] = alpha * filteredGravity[0] + (1f - alpha) * event.values[0]
-                filteredGravity[1] = alpha * filteredGravity[1] + (1f - alpha) * event.values[1]
-                filteredGravity[2] = alpha * filteredGravity[2] + (1f - alpha) * event.values[2]
+                filteredGravity[0] = alpha * filteredGravity[0] + (1f - alpha) * vals[0]
+                filteredGravity[1] = alpha * filteredGravity[1] + (1f - alpha) * vals[1]
+                filteredGravity[2] = alpha * filteredGravity[2] + (1f - alpha) * vals[2]
                 if (gravitySensor == null) {
                     physicsEngine.updateSensorGravity(filteredGravity[0], filteredGravity[1], rot)
                 }
                 if (linearAccelSensor == null) {
-                    val linX = event.values[0] - filteredGravity[0]
-                    val linY = event.values[1] - filteredGravity[1]
-                    val linZ = event.values[2] - filteredGravity[2]
-                    checkShake(linX, linY, linZ)
+                    checkShake(
+                        vals[0] - filteredGravity[0],
+                        vals[1] - filteredGravity[1],
+                        vals[2] - filteredGravity[2]
+                    )
                 }
             }
         }
@@ -365,8 +384,8 @@ class PetOverlayService : Service(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     private fun checkShake(ax: Float, ay: Float, az: Float) {
-        val mag = sqrt(ax * ax + ay * ay + az * az)
-        if (mag > SHAKE_THRESHOLD_MS2) {
+        val magSq = ax * ax + ay * ay + az * az
+        if (magSq > SHAKE_THRESHOLD_SQ) {
             val now = SystemClock.uptimeMillis()
             if (now - lastShakeTimeMs > SHAKE_COOLDOWN_MS) {
                 lastShakeTimeMs = now
@@ -376,8 +395,8 @@ class PetOverlayService : Service(), SensorEventListener {
         }
     }
 
-    private fun getCurrentDisplayRotation(): Int {
-        return runCatching {
+    private fun updateCachedDisplayRotation() {
+        cachedDisplayRotation = runCatching {
             val defaultDisplay = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
             if (defaultDisplay != null) {
                 defaultDisplay.rotation
@@ -393,9 +412,9 @@ class PetOverlayService : Service(), SensorEventListener {
         val needSensors = shouldRunPhysicsLoop()
         if (needSensors && !sensorsRegistered) {
             val sm = sensorManager ?: return
-            gravitySensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
-            linearAccelSensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
-            fallbackAccelSensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+            gravitySensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+            linearAccelSensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+            fallbackAccelSensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
             sensorsRegistered = true
         } else if (!needSensors && sensorsRegistered) {
             unregisterSensors()
@@ -419,6 +438,11 @@ class PetOverlayService : Service(), SensorEventListener {
             updateNotification()
         }
         applyControllerSettings()
+        if (!settings.gravityPhysicsEnabled) {
+            player.rotationDegrees = 0f
+            lastDrawnRotation = 0f
+            petView?.invalidate()
+        }
         refreshFoldDisplayState()
         evaluateAppVisibility()
         applyVisibilityAndLoops()
@@ -537,6 +561,7 @@ class PetOverlayService : Service(), SensorEventListener {
     }
 
     private fun refreshFoldDisplayState() {
+        updateCachedDisplayRotation()
         overlayManager.onDisplayMetricsChanged()
         val isCover = overlayManager.isNarrowFoldCoverDisplay()
         hiddenByFoldCover = isCover && !settings.showOnFoldCoverScreen
@@ -648,7 +673,7 @@ class PetOverlayService : Service(), SensorEventListener {
         private const val USAGE_POLL_INTERVAL_MS = 1000L
         private const val PHYSICS_STEP_MS = 33L
         private const val ICON_BLOCK_DURATION_MS = 6000L
-        private const val SHAKE_THRESHOLD_MS2 = 13.5f
+        private const val SHAKE_THRESHOLD_SQ = 13.5f * 13.5f
         private const val SHAKE_COOLDOWN_MS = 600L
         const val ACTION_TOGGLE_PAUSE = "com.pocketmischief.app.ACTION_TOGGLE_PAUSE"
         const val ACTION_STOP = "com.pocketmischief.app.ACTION_STOP"

@@ -49,6 +49,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnUsagePerm: MaterialButton
     private lateinit var tvAccessibilityPermStatus: TextView
     private lateinit var btnAccessibilityPerm: MaterialButton
+    private lateinit var btnOpenAppInfo: MaterialButton
     private lateinit var tvNotifPermStatus: TextView
     private lateinit var btnNotifPerm: MaterialButton
     private lateinit var characterContainer: LinearLayout
@@ -106,6 +107,7 @@ class MainActivity : AppCompatActivity() {
         btnUsagePerm = findViewById(R.id.btnUsagePerm)
         tvAccessibilityPermStatus = findViewById(R.id.tvAccessibilityPermStatus)
         btnAccessibilityPerm = findViewById(R.id.btnAccessibilityPerm)
+        btnOpenAppInfo = findViewById(R.id.btnOpenAppInfo)
         tvNotifPermStatus = findViewById(R.id.tvNotifPermStatus)
         btnNotifPerm = findViewById(R.id.btnNotifPerm)
         characterContainer = findViewById(R.id.characterContainer)
@@ -195,6 +197,14 @@ class MainActivity : AppCompatActivity() {
             }.onFailure {
                 Toast.makeText(this, "설정 > 접근성 > 설치된 앱 > Pocket Mischief 화면 인식을 켜주세요.", Toast.LENGTH_LONG).show()
             }
+        }
+        btnOpenAppInfo.setOnClickListener {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                )
+            )
         }
         btnNotifPerm.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
