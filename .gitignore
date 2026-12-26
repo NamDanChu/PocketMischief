@@ -1,0 +1,14 @@
+# Android / Gradle
+AndroidProject/.gradle/
+AndroidProject/build/
+AndroidProject/app/build/
+AndroidProject/local.properties
+AndroidProject/.idea/
+*.iml
+*.apk
+*.aab
+*.keystore
+*.jks
+.DS_Store
+__pycache__/
+*.pyc

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Cute cat head icon -->
+    <path
+        android:fillColor="#F59E3D"
+        android:strokeColor="#3D2314"
+        android:strokeWidth="3"
+        android:pathData="M30,45 L24,24 L44,34 Q54,31 64,34 L84,24 L78,45 Q84,56 78,69 Q70,82 54,82 Q38,82 30,69 Q24,56 30,45 Z" />
+    <path
+        android:fillColor="#F48FB1"
+        android:pathData="M32,42 L29,30 L40,36 Z" />
+    <path
+        android:fillColor="#F48FB1"
+        android:pathData="M76,42 L79,30 L68,36 Z" />
+    <path
+        android:fillColor="#3D2314"
+        android:pathData="M43,54 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <path
+        android:fillColor="#3D2314"
+        android:pathData="M65,54 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <path
+        android:fillColor="#F27494"
+        android:pathData="M51,61 L57,61 L54,65 Z" />
+</vector>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pocket Mischief</string>
+    <string name="notif_channel_name">Pocket Mischief 가상 펫</string>
+    <string name="notif_channel_desc">화면 위 고양이 오버레이 실행 상태 및 제어 알림</string>
+    <string name="notif_title_running">Pocket Mischief 실행 중</string>
+    <string name="notif_title_paused">Pocket Mischief 일시정지됨</string>
+    <string name="notif_action_pause">일시정지</string>
+    <string name="notif_action_resume">재개</string>
+    <string name="notif_action_stop">종료</string>
+</resources>

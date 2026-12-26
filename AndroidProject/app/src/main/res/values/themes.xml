@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PocketMischief" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/pm_primary</item>
+        <item name="colorPrimaryContainer">@color/pm_primary_soft</item>
+        <item name="android:statusBarColor">@color/pm_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorBackground">@color/pm_bg</item>
+    </style>
+</resources>
