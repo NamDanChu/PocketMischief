@@ -11,6 +11,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.pocketmischief.app.detection.AppUsageDetector
+import com.pocketmischief.app.detection.TypingPulse
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
@@ -50,6 +51,11 @@ class PetAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString()
         // Ignore our own overlay/settings events to avoid feedback loops & lag
         if (pkg == packageName) return
+
+        // Typing pulse only: never read or store event text.
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+            TypingPulse.pulse(pkg)
+        }
 
         val now = SystemClock.uptimeMillis()
         val elapsed = now - lastScanMs

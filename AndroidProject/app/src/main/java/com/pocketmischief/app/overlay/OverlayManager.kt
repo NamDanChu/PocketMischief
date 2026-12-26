@@ -114,6 +114,24 @@ class OverlayManager(private val context: Context) {
         windowManager.addView(view, params)
     }
 
+
+    fun setPetWindowSize(widthPx: Int, heightPx: Int) {
+        val v = petView ?: return
+        val p = petParams ?: return
+        if (p.width == widthPx && p.height == heightPx) return
+        val cx = p.x + p.width / 2
+        val bottom = p.y + p.height
+        p.width = widthPx
+        p.height = heightPx
+        val bounds = getSafeBounds()
+        p.x = (cx - widthPx / 2).coerceIn(bounds.left, (bounds.right - widthPx).coerceAtLeast(bounds.left))
+        p.y = (bottom - heightPx).coerceIn(bounds.top, (bounds.bottom - heightPx).coerceAtLeast(bounds.top))
+        runCatching { windowManager.updateViewLayout(v, p) }
+    }
+
+    fun getPetWindowHeight(): Int = petParams?.height ?: petSizePx
+    fun getPetWindowWidth(): Int = petParams?.width ?: petSizePx
+
     fun detachPet() {
         removeLayer2Effect()
         removeIconBlocker()

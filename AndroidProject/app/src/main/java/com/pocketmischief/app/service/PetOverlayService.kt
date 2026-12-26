@@ -37,6 +37,9 @@ import com.pocketmischief.app.character.AnimationPlayer
 import com.pocketmischief.app.character.CharacterController
 import com.pocketmischief.app.character.Layer2EffectType
 import com.pocketmischief.app.detection.AppUsageDetector
+import com.pocketmischief.app.detection.KeyboardVisibilityDetector
+import com.pocketmischief.app.detection.TypingPulse
+import com.pocketmischief.app.settings.MischiefIntensity
 import com.pocketmischief.app.overlay.OverlayManager
 import com.pocketmischief.app.overlay.PetOverlayView
 import com.pocketmischief.app.physics.PetPhysicsEngine
@@ -60,6 +63,7 @@ class PetOverlayService : Service(), SensorEventListener {
     private lateinit var controller: CharacterController
     private lateinit var usageDetector: AppUsageDetector
     private lateinit var physicsEngine: PetPhysicsEngine
+    private lateinit var keyboardDetector: KeyboardVisibilityDetector
 
     private var displayManager: DisplayManager? = null
     private var sensorManager: SensorManager? = null
@@ -83,6 +87,11 @@ class PetOverlayService : Service(), SensorEventListener {
     private var visibleForCurrentApp = true
     private var loadedCharacterId: String = ""
     private var lastTriggeredAllowedPackage: String? = null
+    private var bellyBlocking = false
+    private var bellyDismissing = false
+    private var lastBellyTriggerMs = 0L
+    private var lastImeVisible = false
+    private var bellySavedRotation = 0f
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -175,6 +184,7 @@ class PetOverlayService : Service(), SensorEventListener {
         override fun run() {
             if (!isScreenOn || isPaused) return
             evaluateAppVisibility()
+            maybeTriggerChatBelly()
             handler.postDelayed(this, USAGE_POLL_INTERVAL_MS)
         }
     }
@@ -186,6 +196,8 @@ class PetOverlayService : Service(), SensorEventListener {
         overlayManager = OverlayManager(this)
         usageDetector = AppUsageDetector(this)
         physicsEngine = PetPhysicsEngine(resources.displayMetrics.density.coerceAtLeast(1f))
+        keyboardDetector = KeyboardVisibilityDetector(this)
+        keyboardDetector.start()
 
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
         updateCachedDisplayRotation()
@@ -245,6 +257,7 @@ class PetOverlayService : Service(), SensorEventListener {
             context = this,
             player = player,
             onDragStart = {
+                if (bellyBlocking) cancelBellyBlock(restore = true)
                 physicsEngine.resetVelocity()
                 controller.onDragStart()
             },
@@ -253,7 +266,13 @@ class PetOverlayService : Service(), SensorEventListener {
                 physicsEngine.onDragReleased()
                 controller.onDragEnd()
             },
-            onTap = { controller.onTap() }
+            onTap = {
+                if (bellyBlocking) {
+                    dismissBellyBlock(fromTap = true)
+                } else {
+                    controller.onTap()
+                }
+            }
         )
         petView = view
         overlayManager.attachPet(view)
@@ -281,6 +300,7 @@ class PetOverlayService : Service(), SensorEventListener {
         when (intent?.action) {
             ACTION_TOGGLE_PAUSE -> {
                 isPaused = !isPaused
+                if (isPaused) cancelBellyBlock(restore = true)
                 if (isPaused) {
                     overlayManager.removeLayer2Effect()
                     overlayManager.removeIconBlocker()
@@ -308,6 +328,15 @@ class PetOverlayService : Service(), SensorEventListener {
                 } else {
                     overlayManager.showLayer2Effect(effectType, player.getAnimationFrames("bite"))
                 }
+            }
+            ACTION_PREVIEW_BELLY -> {
+                if (isPaused) {
+                    isPaused = false
+                    updateNotification()
+                }
+                visibleForCurrentApp = true
+                applyVisibilityAndLoops()
+                startBellyBlock(preview = true)
             }
             ACTION_PREVIEW_WALL_CLIMB -> {
                 if (isPaused) {
@@ -341,6 +370,8 @@ class PetOverlayService : Service(), SensorEventListener {
         stopLoops()
         runCatching { unregisterReceiver(screenReceiver) }
         displayManager?.unregisterDisplayListener(displayListener)
+        cancelBellyBlock(restore = false)
+        keyboardDetector.stop()
         overlayManager.detachPet()
         player.releaseBitmaps()
         settings.serviceEnabled = false
@@ -425,6 +456,131 @@ class PetOverlayService : Service(), SensorEventListener {
         if (sensorsRegistered) {
             sensorManager?.unregisterListener(this)
             sensorsRegistered = false
+        }
+    }
+
+
+    private fun maybeTriggerChatBelly() {
+        if (!settings.chatBellyBlockEnabled || bellyBlocking || isPaused || !isScreenOn || hiddenByFoldCover) return
+        if (!shouldShowPet()) return
+        keyboardDetector.refreshFromWindowMetrics()
+        val imeNow = keyboardDetector.imeVisible
+        val imeOpened = imeNow && !lastImeVisible
+        lastImeVisible = imeNow
+        val typing = TypingPulse.isRecent(2800L)
+        if (!imeNow && !typing) return
+        // Only react to a fresh keyboard appearance or a recent typing pulse.
+        if (!imeOpened && !typing) return
+
+        val fg = usageDetector.getCurrentForegroundPackage()
+        val chatApp = usageDetector.isChatApp(fg) || usageDetector.isChatApp(TypingPulse.lastPackage)
+        // Keyboard visible means the user is typing. Chat apps are the intended case,
+        // but any visible IME is accepted so Play flavor works without accessibility.
+        if (!imeNow && !chatApp && !typing) return
+
+        val now = SystemClock.uptimeMillis()
+        val cooldown = when (settings.mischiefIntensity) {
+            MischiefIntensity.GENTLE -> 90_000L
+            MischiefIntensity.NORMAL -> 65_000L
+            MischiefIntensity.WILD -> 45_000L
+        }
+        if (lastBellyTriggerMs != 0L && now - lastBellyTriggerMs < cooldown) return
+        val chance = when (settings.mischiefIntensity) {
+            MischiefIntensity.GENTLE -> 0.32f
+            MischiefIntensity.NORMAL -> 0.48f
+            MischiefIntensity.WILD -> 0.68f
+        }
+        if (Random.nextFloat() > chance) {
+            // Failed roll still spaces attempts a little so it stays occasional.
+            lastBellyTriggerMs = now - cooldown + 12_000L
+            return
+        }
+        startBellyBlock(preview = false)
+    }
+
+    private val bellyEndRunnable = Runnable { dismissBellyBlock(fromTap = false) }
+    private val bellyFinishRunnable = Runnable { finishBellyBlock() }
+
+    private fun startBellyBlock(preview: Boolean) {
+        if (bellyBlocking) return
+        if (!preview && !settings.chatBellyBlockEnabled) return
+        bellyBlocking = true
+        bellyDismissing = false
+        lastBellyTriggerMs = SystemClock.uptimeMillis()
+        bellySavedRotation = player.rotationDegrees
+        controller.beginBellyBlock()
+        player.rotationDegrees = 0f
+        player.setAnimation("show_belly", forceRestart = true)
+
+        val density = resources.displayMetrics.density
+        val base = overlayManager.petSizePx
+        val w = (base * 1.35f).toInt()
+        val h = (base * 1.35f + 42f * density).toInt()
+        overlayManager.setPetWindowSize(w, h)
+
+        val bounds = overlayManager.getSafeBounds()
+        val imeH = keyboardDetector.imeHeightPx
+        val keyboardTop = if (imeH > 80) {
+            (bounds.bottom - imeH).coerceAtLeast(bounds.top + h)
+        } else {
+            bounds.top + ((bounds.height()) * 0.62f).toInt()
+        }
+        val targetCenterX = bounds.left + bounds.width() / 2
+        val targetCenterY = (keyboardTop - h / 2 - (8f * density).toInt())
+            .coerceIn(bounds.top + h / 2, bounds.bottom - h / 2)
+        overlayManager.movePetNear(targetCenterX, targetCenterY)
+
+        val phrases = arrayOf("채팅 멈춰! 내 배 만져!", "나부터 쓰다듬어줘!")
+        petView?.speechBubble = phrases[Random.nextInt(phrases.size)]
+        petView?.showHeart = false
+        petView?.invalidate()
+
+        handler.removeCallbacks(bellyEndRunnable)
+        handler.removeCallbacks(bellyFinishRunnable)
+        handler.postDelayed(bellyEndRunnable, BELLY_DURATION_MS)
+    }
+
+    private fun dismissBellyBlock(fromTap: Boolean) {
+        if (!bellyBlocking || bellyDismissing) return
+        handler.removeCallbacks(bellyEndRunnable)
+        if (fromTap) {
+            bellyDismissing = true
+            petView?.speechBubble = null
+            petView?.showHeart = true
+            petView?.invalidate()
+            handler.postDelayed(bellyFinishRunnable, 650L)
+        } else {
+            finishBellyBlock()
+        }
+    }
+
+    private fun finishBellyBlock() {
+        if (!bellyBlocking) return
+        bellyBlocking = false
+        bellyDismissing = false
+        handler.removeCallbacks(bellyEndRunnable)
+        handler.removeCallbacks(bellyFinishRunnable)
+        petView?.speechBubble = null
+        petView?.showHeart = false
+        val base = overlayManager.petSizePx
+        overlayManager.setPetWindowSize(base, base)
+        player.rotationDegrees = bellySavedRotation
+        controller.endBellyBlock(walkAway = true)
+        petView?.invalidate()
+    }
+
+    private fun cancelBellyBlock(restore: Boolean) {
+        handler.removeCallbacks(bellyEndRunnable)
+        handler.removeCallbacks(bellyFinishRunnable)
+        if (!bellyBlocking) return
+        bellyBlocking = false
+        bellyDismissing = false
+        petView?.speechBubble = null
+        petView?.showHeart = false
+        if (restore) {
+            val base = overlayManager.petSizePx
+            overlayManager.setPetWindowSize(base, base)
+            controller.endBellyBlock(walkAway = false)
         }
     }
 
@@ -573,7 +729,13 @@ class PetOverlayService : Service(), SensorEventListener {
         overlayManager.syncSecondaryCoverDisplay(
             enabled = settings.showOnFoldCoverScreen && !isPaused,
             player = player,
-            onTap = { controller.onTap() }
+            onTap = {
+                if (bellyBlocking) {
+                    dismissBellyBlock(fromTap = true)
+                } else {
+                    controller.onTap()
+                }
+            }
         )
     }
 
@@ -680,6 +842,8 @@ class PetOverlayService : Service(), SensorEventListener {
         const val ACTION_SETTINGS_UPDATED = "com.pocketmischief.app.ACTION_SETTINGS_UPDATED"
         const val ACTION_PREVIEW_EFFECT = "com.pocketmischief.app.ACTION_PREVIEW_EFFECT"
         const val ACTION_PREVIEW_WALL_CLIMB = "com.pocketmischief.app.ACTION_PREVIEW_WALL_CLIMB"
+        const val ACTION_PREVIEW_BELLY = "com.pocketmischief.app.ACTION_PREVIEW_BELLY"
+        private const val BELLY_DURATION_MS = 4500L
         const val EXTRA_EFFECT_TYPE = "extra_effect_type"
     }
 }

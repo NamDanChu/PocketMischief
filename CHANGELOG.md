@@ -4,6 +4,24 @@
 
 ---
 
+## v1.4.0 — 2D 픽셀 치즈냥이 스프라이트 전면 교체 & 채팅 중 배보이기 방해
+### 변경 내용
+- **치즈냥 모모(cat_momo) 13종 2D 픽셀 스프라이트 전면 교체**: idle, 10프레임 자연스러운 보행 walk(발을 들고 딛는 걸음, frames: 10, fps: 12), run, loaf, lie_down, yawn, grab_throw, hang_climb, hang_fall, paw_slap, 앱 날리기 scratch, 배보이기 show_belly, 목덜미 들림 drag_squirm.
+  - 기존 상태명(sleep, dragged, angry, jump, peek, bite)은 animations.json의 aliasOf로 새 스프라이트에 연결하고, 더 이상 쓰지 않는 예전 PNG는 삭제.
+  - AnimationPlayer가 스트립 너비를 프레임 수로 나눠 자르도록 바꿔, 애니메이션마다 프레임 크기가 달라도 동작. PetOverlayView는 프레임 비율을 유지한 채 창 안에 맞춰 그리고(비율 보존 렌더링), pixelArt일 때 최근접 보간으로 픽셀을 또렷하게 유지.
+- **채팅 중 show_belly(배보이기) 방해 장난 추가**: 키보드(IME)가 새로 올라오거나 입력 신호가 감지되면 고양이가 배를 보이며 잠시 방해하고, 끝나면 걸어가거나 대기 상태로 돌아감. 입력한 글자는 읽거나 저장하지 않음.
+  - play / full 양쪽 지원: 1px 터치 불가 오버레이로 IME 표시 여부를 감지(KeyboardVisibilityDetector). full 플레이버는 접근성 TYPE_VIEW_TEXT_CHANGED 이벤트로 입력 시각만 기록(TypingPulse)해 보조 신호로 사용.
+  - 장난 감도별 쿨다운·확률: 순함 90초/32%, 보통 65초/48%, 심함 45초/68%.
+  - 설정 화면에 **채팅 중 배보이기 방해** 토글(기본 ON)과 **배보이기 방해 미리보기** 버튼 추가.
+- **Play Store 출시 대응**: applicationId = "com.namdanchu.ihavecat", compileSdk/targetSdk = 36, minSdk = 26 유지, versionCode = 8, versionName = "1.4.0". play 플레이버에는 접근성 서비스가 계속 포함되지 않음.
+
+### 왜 이렇게 설계했는가? (Why)
+- 다리가 단순히 좌우로 흔들리던 기존 걷기를, 발을 들고 딛는 10프레임 사이클로 바꿔 걸음이 자연스럽게 보이도록 했습니다.
+- 새 스프라이트는 동작마다 캔버스 크기가 달라 고정 128x128 분할로는 잘리거나 늘어날 수 있어, 스트립 기준으로 자르고 비율을 유지해 그리도록 했습니다.
+- Play 버전은 접근성 서비스를 쓸 수 없으므로, 키보드 표시 여부만으로도 동작하는 IME 감지 방식을 기본으로 두었습니다.
+
+---
+
 ## v1.3.2 — Google Play 타겟 API 36 대응
 ### 변경 내용
 - Google Play Console 요구사항(타겟 API 수준 36 이상)에 맞춰 `compileSdk = 36`, `targetSdk = 36`으로 상향 (`versionCode = 7`, `versionName = "1.3.2"`).

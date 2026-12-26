@@ -94,7 +94,23 @@ class AppUsageDetector(private val context: Context) {
         lastQueryTimeMs = 0L
     }
 
+    fun isChatApp(packageName: String?): Boolean {
+        if (packageName.isNullOrEmpty()) return false
+        return CHAT_PACKAGES.contains(packageName)
+    }
+
     companion object {
+        val CHAT_PACKAGES = setOf(
+            "com.kakao.talk",
+            "com.instagram.android",
+            "com.discord",
+            "org.telegram.messenger",
+            "com.whatsapp",
+            "com.samsung.android.messaging",
+            "com.google.android.apps.messaging",
+            "com.Slack",
+            "jp.naver.line.android"
+        )
         fun getInstalledLauncherApps(context: Context): List<InstalledAppInfo> {
             val pm = context.packageManager
             val intent = Intent(Intent.ACTION_MAIN, null).apply {

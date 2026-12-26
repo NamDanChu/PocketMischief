@@ -66,6 +66,10 @@ class PetSettings(context: Context) {
         get() = prefs.getBoolean(KEY_ALWAYS_SHOW, true)
         set(value) = prefs.edit().putBoolean(KEY_ALWAYS_SHOW, value).apply()
 
+    var chatBellyBlockEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CHAT_BELLY, true)
+        set(value) = prefs.edit().putBoolean(KEY_CHAT_BELLY, value).apply()
+
     var serviceEnabled: Boolean
         get() = prefs.getBoolean(KEY_SERVICE_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_SERVICE_ENABLED, value).apply()
@@ -85,6 +89,7 @@ class PetSettings(context: Context) {
         private const val KEY_APP_PLATFORM_LANDING = "app_platform_landing_enabled"
         private const val KEY_ALWAYS_SHOW = "always_show_mode"
         private const val KEY_SERVICE_ENABLED = "service_enabled"
+        private const val KEY_CHAT_BELLY = "chat_belly_block_enabled"
         const val DEFAULT_CHARACTER = "cat_momo"
         val AVAILABLE_CHARACTERS = listOf("cat_momo", "cat_luna", "cat_coco")
     }

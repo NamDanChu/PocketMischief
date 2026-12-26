@@ -3,6 +3,8 @@ package com.pocketmischief.app.character
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.os.SystemClock
 import org.json.JSONObject
 
 data class AnimationSpec(
@@ -11,7 +13,10 @@ data class AnimationSpec(
     val frameCount: Int,
     val fps: Int,
     val loop: Boolean,
-    val frames: List<Bitmap>
+    val frames: List<Bitmap>,
+    val faceSeparated: Boolean = false,
+    val faceAnchors: List<Pair<Int, Int>> = emptyList(),
+    val defaultExpression: String = "normal"
 )
 
 data class CharacterMetadata(
@@ -33,6 +38,12 @@ class AnimationPlayer(private val context: Context) {
     var flipHorizontal: Boolean = false
     var rotationDegrees: Float = 0f
 
+    private val expressions = mutableMapOf<String, Bitmap>()
+    var pixelArt: Boolean = false
+        private set
+    private var happyUntilMs: Long = 0L
+    private var blinkEpochMs: Long = SystemClock.uptimeMillis()
+
     fun loadCharacter(characterId: String): Boolean {
         releaseBitmaps()
         return try {
@@ -41,6 +52,8 @@ class AnimationPlayer(private val context: Context) {
             val root = JSONObject(jsonText)
             val fw = root.optInt("frameWidth", 128)
             val fh = root.optInt("frameHeight", 128)
+            pixelArt = root.optBoolean("pixelArt", false)
+            loadExpressions(basePath, root)
             metadata = CharacterMetadata(
                 characterId = root.optString("characterId", characterId),
                 displayName = root.optString("displayName", characterId),
@@ -72,13 +85,31 @@ class AnimationPlayer(private val context: Context) {
                     }
                     sheet.recycle()
                 }
+                val anchors = mutableListOf<Pair<Int, Int>>()
+                val anchorArr = spec.optJSONArray("faceAnchors")
+                if (anchorArr != null) {
+                    for (i in 0 until anchorArr.length()) {
+                        val pair = anchorArr.optJSONArray(i)
+                        if (pair != null && pair.length() >= 2) {
+                            anchors.add(pair.optInt(0, 0) to pair.optInt(1, 0))
+                        }
+                    }
+                } else {
+                    val single = spec.optJSONArray("faceAnchor")
+                    if (single != null && single.length() >= 2) {
+                        anchors.add(single.optInt(0, 0) to single.optInt(1, 0))
+                    }
+                }
                 animations[key] = AnimationSpec(
                     name = key,
                     file = file,
                     frameCount = sliced.size.coerceAtLeast(1),
                     fps = fps,
                     loop = loop,
-                    frames = sliced
+                    frames = sliced,
+                    faceSeparated = spec.optBoolean("faceSeparated", false),
+                    faceAnchors = anchors,
+                    defaultExpression = spec.optString("defaultExpression", "normal")
                 )
             }
             currentAnimationName = if (animations.containsKey("idle")) "idle" else animations.keys.firstOrNull() ?: "idle"
@@ -88,6 +119,52 @@ class AnimationPlayer(private val context: Context) {
             e.printStackTrace()
             false
         }
+    }
+
+    private fun loadExpressions(basePath: String, root: JSONObject) {
+        expressions.values.forEach { if (!it.isRecycled) it.recycle() }
+        expressions.clear()
+        val exprObj = root.optJSONObject("expressions") ?: return
+        val keys = exprObj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val file = exprObj.optString(key, "")
+            if (file.isEmpty()) continue
+            try {
+                val bmp = context.assets.open("$basePath/$file").use { BitmapFactory.decodeStream(it) }
+                if (bmp != null) expressions[key] = bmp
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun notifyTapped() {
+        happyUntilMs = SystemClock.uptimeMillis() + 2400L
+    }
+
+    fun currentFaceBitmap(): Bitmap? {
+        val spec = animations[currentAnimationName] ?: return null
+        if (!spec.faceSeparated || expressions.isEmpty()) return null
+        val now = SystemClock.uptimeMillis()
+        val key = when {
+            now < happyUntilMs && expressions.containsKey("happy") -> "happy"
+            isBlinking(now) && expressions.containsKey("blink") -> "blink"
+            else -> spec.defaultExpression
+        }
+        return expressions[key] ?: expressions["normal"]
+    }
+
+    fun currentFaceAnchor(): Pair<Int, Int> {
+        val spec = animations[currentAnimationName] ?: return 0 to 0
+        if (spec.faceAnchors.isEmpty()) return 0 to 0
+        val idx = currentFrameIndex.coerceIn(0, spec.faceAnchors.lastIndex)
+        return spec.faceAnchors[idx]
+    }
+
+    private fun isBlinking(now: Long): Boolean {
+        val cycle = 3200L
+        val phase = (now - blinkEpochMs).mod(cycle)
+        return phase < 220L
     }
 
     fun setAnimation(name: String, forceRestart: Boolean = false) {
@@ -133,9 +210,42 @@ class AnimationPlayer(private val context: Context) {
             }
         }
         animations.clear()
+        expressions.values.forEach { if (!it.isRecycled) it.recycle() }
+        expressions.clear()
+        pixelArt = false
     }
 
     companion object {
+        private fun compositePreviewFace(context: Context, characterId: String, body: Bitmap): Bitmap {
+            return try {
+                val text = context.assets.open("characters/$characterId/animations.json")
+                    .bufferedReader().use { it.readText() }
+                val root = JSONObject(text)
+                val idle = root.optJSONObject("animations")?.optJSONObject("idle")
+                if (idle == null || !idle.optBoolean("faceSeparated", false)) return body
+                val faceFile = root.optJSONObject("expressions")?.optString("normal", "") ?: return body
+                if (faceFile.isEmpty()) return body
+                val face = context.assets.open("characters/$characterId/$faceFile").use {
+                    BitmapFactory.decodeStream(it)
+                } ?: return body
+                val out = body.copy(Bitmap.Config.ARGB_8888, true) ?: return body
+                var ax = 0
+                var ay = 0
+                val anchors = idle.optJSONArray("faceAnchors")
+                val firstAnchor = anchors?.optJSONArray(0)
+                if (firstAnchor != null && firstAnchor.length() >= 2) {
+                    ax = firstAnchor.optInt(0, 0)
+                    ay = firstAnchor.optInt(1, 0)
+                }
+                Canvas(out).drawBitmap(face, ax.toFloat(), ay.toFloat(), null)
+                face.recycle()
+                if (out !== body && !body.isRecycled) body.recycle()
+                out
+            } catch (_: Exception) {
+                body
+            }
+        }
+
         fun loadCharacterMetadata(context: Context, characterId: String): CharacterMetadata? {
             return try {
                 val text = context.assets.open("characters/$characterId/animations.json")
@@ -161,7 +271,7 @@ class AnimationPlayer(private val context: Context) {
                 val fw = sheet.height
                 val first = Bitmap.createBitmap(sheet, 0, 0, fw.coerceAtMost(sheet.width), sheet.height)
                 sheet.recycle()
-                first
+                compositePreviewFace(context, characterId, first)
             } catch (_: Exception) {
                 null
             }

@@ -66,10 +66,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchThrowIcon: MaterialSwitch
     private lateinit var switchPeekBubble: MaterialSwitch
     private lateinit var switchLoaf: MaterialSwitch
+    private lateinit var switchChatBelly: MaterialSwitch
     private lateinit var btnPreviewBite: MaterialButton
     private lateinit var btnPreviewThrow: MaterialButton
     private lateinit var btnPreviewBubble: MaterialButton
     private lateinit var btnPreviewWallClimb: MaterialButton
+    private lateinit var btnPreviewBelly: MaterialButton
 
     private val characterCards = mutableMapOf<String, View>()
     private var suppressSwitchCallbacks = false
@@ -129,10 +131,12 @@ class MainActivity : AppCompatActivity() {
         switchThrowIcon = findViewById(R.id.switchThrowIcon)
         switchPeekBubble = findViewById(R.id.switchPeekBubble)
         switchLoaf = findViewById(R.id.switchLoaf)
+        switchChatBelly = findViewById(R.id.switchChatBelly)
         btnPreviewBite = findViewById(R.id.btnPreviewBite)
         btnPreviewThrow = findViewById(R.id.btnPreviewThrow)
         btnPreviewBubble = findViewById(R.id.btnPreviewBubble)
         btnPreviewWallClimb = findViewById(R.id.btnPreviewWallClimb)
+        btnPreviewBelly = findViewById(R.id.btnPreviewBelly)
     }
 
     private fun setupCharacterCards() {
@@ -288,10 +292,17 @@ class MainActivity : AppCompatActivity() {
             notifyServiceSettingsUpdated()
         }
 
+        switchChatBelly.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitchCallbacks) return@setOnCheckedChangeListener
+            settings.chatBellyBlockEnabled = isChecked
+            notifyServiceSettingsUpdated()
+        }
+
         btnPreviewBite.setOnClickListener { triggerPreviewEffect(Layer2EffectType.BITE_OPEN) }
         btnPreviewThrow.setOnClickListener { triggerPreviewEffect(Layer2EffectType.THROW_ICON) }
         btnPreviewBubble.setOnClickListener { triggerPreviewEffect(Layer2EffectType.PEEK_BUBBLE) }
         btnPreviewWallClimb.setOnClickListener { triggerPreviewWallClimb() }
+        btnPreviewBelly.setOnClickListener { triggerPreviewBelly() }
     }
 
     private fun triggerPreviewEffect(effectType: Layer2EffectType) {
@@ -304,6 +315,20 @@ class MainActivity : AppCompatActivity() {
         val intent = Intent(this, PetOverlayService::class.java).apply {
             action = PetOverlayService.ACTION_PREVIEW_EFFECT
             putExtra(PetOverlayService.EXTRA_EFFECT_TYPE, effectType.name)
+        }
+        ContextCompat.startForegroundService(this, intent)
+        syncUiFromSettings()
+    }
+
+    private fun triggerPreviewBelly() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "미리보기를 위해 오버레이 권한을 먼저 허용해 주세요.", Toast.LENGTH_SHORT).show()
+            openOverlayPermissionSettings()
+            return
+        }
+        settings.serviceEnabled = true
+        val intent = Intent(this, PetOverlayService::class.java).apply {
+            action = PetOverlayService.ACTION_PREVIEW_BELLY
         }
         ContextCompat.startForegroundService(this, intent)
         syncUiFromSettings()
@@ -335,6 +360,7 @@ class MainActivity : AppCompatActivity() {
         switchThrowIcon.isChecked = settings.throwIconEnabled
         switchPeekBubble.isChecked = settings.peekBubbleEnabled
         switchLoaf.isChecked = settings.loafEnabled
+        switchChatBelly.isChecked = settings.chatBellyBlockEnabled
 
         val intensity = settings.mischiefIntensity
         tvIntensityDesc.text = intensity.description

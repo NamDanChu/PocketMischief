@@ -1,63 +1,149 @@
 {
-  "characterId": "cat_momo",
-  "displayName": "치즈냥 모모",
-  "description": "장난기 가득한 따뜻한 치즈 태비 고양이",
-  "frameWidth": 128,
-  "frameHeight": 128,
-  "animations": {
-    "idle": {
-      "file": "idle.png",
-      "frames": 6,
-      "fps": 8,
-      "loop": true
-    },
-    "walk": {
-      "file": "walk.png",
-      "frames": 8,
-      "fps": 12,
-      "loop": true
-    },
-    "jump": {
-      "file": "jump.png",
-      "frames": 6,
-      "fps": 12,
-      "loop": false
-    },
-    "loaf": {
-      "file": "loaf.png",
-      "frames": 4,
-      "fps": 6,
-      "loop": true
-    },
-    "sleep": {
-      "file": "sleep.png",
-      "frames": 4,
-      "fps": 4,
-      "loop": true
-    },
-    "angry": {
-      "file": "angry.png",
-      "frames": 4,
-      "fps": 10,
-      "loop": true
-    },
-    "dragged": {
-      "file": "dragged.png",
-      "frames": 4,
-      "fps": 10,
-      "loop": true
-    },
-    "peek": {
-      "file": "peek.png",
-      "frames": 4,
-      "fps": 8,
-      "loop": true
-    },
-    "bite": {
-      "file": "bite.png",
-      "frames": 6,
-      "fps": 14,
-      "loop": true
-    }
+ "characterId": "cat_momo",
+ "displayName": "치즈냥 모모",
+ "description": "장난기 가득한 따뜻한 치즈 태비 고양이",
+ "frameWidth": 128,
+ "frameHeight": 128,
+ "pixelArt": true,
+ "animations": {
+  "idle": {
+   "file": "idle.png",
+   "frames": 6,
+   "fps": 4,
+   "loop": true,
+   "faceSeparated": false
+  },
+  "walk": {
+   "file": "walk.png",
+   "frames": 10,
+   "fps": 12,
+   "loop": true,
+   "faceSeparated": false
+  },
+  "run": {
+   "file": "run.png",
+   "frames": 6,
+   "fps": 13,
+   "loop": true,
+   "faceSeparated": false
+  },
+  "loaf": {
+   "file": "loaf.png",
+   "frames": 6,
+   "fps": 4,
+   "loop": true,
+   "faceSeparated": false
+  },
+  "lie_down": {
+   "file": "lie_down.png",
+   "frames": 6,
+   "fps": 4,
+   "loop": true,
+   "faceSeparated": false
+  },
+  "yawn": {
+   "file": "yawn.png",
+   "frames": 6,
+   "fps": 5,
+   "loop": false,
+   "faceSeparated": false
+  },
+  "grab_throw": {
+   "file": "grab_throw.png",
+   "frames": 6,
+   "fps": 8,
+   "loop": false,
+   "faceSeparated": false
+  },
+  "hang_climb": {
+   "file": "hang_climb.png",
+   "frames": 6,
+   "fps": 8,
+   "loop": false,
+   "faceSeparated": false
+  },
+  "hang_fall": {
+   "file": "hang_fall.png",
+   "frames": 6,
+   "fps": 9,
+   "loop": false,
+   "faceSeparated": false
+  },
+  "paw_slap": {
+   "file": "paw_slap.png",
+   "frames": 6,
+   "fps": 9,
+   "loop": false,
+   "faceSeparated": false
+  },
+  "scratch": {
+   "file": "scratch.png",
+   "frames": 6,
+   "fps": 10,
+   "loop": false,
+   "faceSeparated": false
+  },
+  "show_belly": {
+   "file": "show_belly.png",
+   "frames": 6,
+   "fps": 6,
+   "loop": true,
+   "faceSeparated": false
+  },
+  "drag_squirm": {
+   "file": "drag_squirm.png",
+   "frames": 6,
+   "fps": 6,
+   "loop": true,
+   "faceSeparated": false
+  },
+  "sleep": {
+   "file": "loaf.png",
+   "frames": 6,
+   "fps": 4,
+   "loop": true,
+   "faceSeparated": false,
+   "aliasOf": "loaf"
+  },
+  "dragged": {
+   "file": "drag_squirm.png",
+   "frames": 6,
+   "fps": 6,
+   "loop": true,
+   "faceSeparated": false,
+   "aliasOf": "drag_squirm"
+  },
+  "angry": {
+   "file": "scratch.png",
+   "frames": 6,
+   "fps": 10,
+   "loop": false,
+   "faceSeparated": false,
+   "aliasOf": "scratch"
+  },
+  "jump": {
+   "file": "run.png",
+   "frames": 6,
+   "fps": 13,
+   "loop": true,
+   "faceSeparated": false,
+   "aliasOf": "run"
+  },
+  "peek": {
+   "file": "idle.png",
+   "frames": 6,
+   "fps": 4,
+   "loop": true,
+   "faceSeparated": false,
+   "aliasOf": "idle"
+  },
+  "bite": {
+   "file": "paw_slap.png",
+   "frames": 6,
+   "fps": 9,
+   "loop": false,
+   "faceSeparated": false,
+   "aliasOf": "paw_slap"
   }
+ }
 }

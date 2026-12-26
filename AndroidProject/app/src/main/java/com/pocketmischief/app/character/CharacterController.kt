@@ -5,7 +5,7 @@ import com.pocketmischief.app.settings.MischiefIntensity
 import kotlin.random.Random
 
 enum class PetState {
-    IDLE, WALK, JUMP, LOAF, SLEEP, ANGRY, DRAGGED, PEEK,
+    IDLE, WALK, JUMP, LOAF, SLEEP, ANGRY, DRAGGED, PEEK, BELLY_BLOCK,
     APPROACH_WALL, CLIMB_WALL, TOP_BAR_WALK, TOP_BAR_LOAF, SHAKEN
 }
 
@@ -39,10 +39,26 @@ class CharacterController(
     private var mischiefCooldownMs: Long = 7000L
 
     fun isGravitySuspended(): Boolean =
-        state == PetState.DRAGGED || state == PetState.CLIMB_WALL
+        state == PetState.DRAGGED || state == PetState.CLIMB_WALL || state == PetState.BELLY_BLOCK
+
+    fun isBellyBlocking(): Boolean = state == PetState.BELLY_BLOCK
+
+    fun beginBellyBlock() {
+        transitionTo(PetState.BELLY_BLOCK, "show_belly", false, 0f, Long.MAX_VALUE)
+    }
+
+    fun endBellyBlock(walkAway: Boolean) {
+        if (state != PetState.BELLY_BLOCK) return
+        if (walkAway) {
+            walkDir = if (Random.nextBoolean()) 1 else -1
+            transitionTo(PetState.WALK, "walk", walkDir < 0, 0f, 2200L)
+        } else {
+            transitionTo(PetState.IDLE, "idle", false, 0f, 1600L)
+        }
+    }
 
     fun onTick(deltaMs: Long) {
-        if (state == PetState.DRAGGED) return
+        if (state == PetState.DRAGGED || state == PetState.BELLY_BLOCK) return
 
         stateRemainingMs -= deltaMs
         mischiefCooldownMs -= deltaMs
@@ -142,6 +158,7 @@ class CharacterController(
     }
 
     fun onDragStart() {
+        if (state == PetState.BELLY_BLOCK) return
         transitionTo(PetState.DRAGGED, "dragged", false, 0f, Long.MAX_VALUE)
     }
 
@@ -150,7 +167,7 @@ class CharacterController(
     }
 
     fun onTap() {
-        if (state == PetState.DRAGGED) return
+        if (state == PetState.DRAGGED || state == PetState.BELLY_BLOCK) return
         if (Random.nextBoolean()) {
             transitionTo(PetState.ANGRY, "angry", false, null, 1600L)
         } else {

@@ -41,6 +41,9 @@
 | `v1.2.0` | 2D 중력·좌우 기울기·흔들기 물리 엔진(`SensorManager`) 및 정리된 앱 아이콘/UI 발판 올라타기 |
 | `v1.2.1` | Binder IPC 캐싱·`SENSOR_DELAY_UI`·접근성 600ms 디바운스 랙 최적화, 4면 고양이 착지 반사(Cat Righting Reflex), 앱 정보 바로가기 |
 | `v1.3.0` | Google Play 심사 통과용 `play` 플레이버(접근성 완전 제거) / `full` 플레이버 분리 및 서명된 Release `.aab` 빌드 구성 |
+| `v1.3.1` | Play Console 패키지명 `com.namdanchu.ihavecat` 적용 |
+| `v1.3.2` | Google Play 타겟 API 36 대응 (`compileSdk`/`targetSdk` 36) |
+| `v1.4.0` | 치즈냥 모모 13종 2D 픽셀 스프라이트 전면 교체(10프레임 자연스러운 보행, 비율 보존 렌더링), 채팅 중 배보이기(`show_belly`) 방해 장난 추가 |
 
 ## 빌드 방법
 

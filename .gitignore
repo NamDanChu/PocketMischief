@@ -19,3 +19,15 @@ keystore.properties
 .DS_Store
 __pycache__/
 *.pyc
+
+# Sprite work / preview scratch (not app source)
+walk_fix/
+walk_v2/
+walk_v4/
+sprites_2d_cheese/
+voxel_baker/
+store-assets/
+/cheese_cat_*.gif
+/cheese_cat_*.png
+/voxel_cheese_cat_*
+/walk_fixed_check.png
