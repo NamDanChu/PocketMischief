@@ -31,6 +31,7 @@ class AnimationPlayer(private val context: Context) {
         private set
     private var currentFrameIndex: Int = 0
     var flipHorizontal: Boolean = false
+    var rotationDegrees: Float = 0f
 
     fun loadCharacter(characterId: String): Boolean {
         releaseBitmaps()
@@ -105,9 +106,6 @@ class AnimationPlayer(private val context: Context) {
 
     fun getAnimationFrames(name: String): List<Bitmap> =
         animations[name]?.frames ?: emptyList()
-
-    fun getAnimationFps(name: String): Int =
-        animations[name]?.fps ?: 8
 
     fun frameDelayMs(): Long {
         val fps = animations[currentAnimationName]?.fps ?: 8

@@ -121,3 +121,45 @@
   yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
   cd AndroidProject && gradle assembleDebug
   ```
+
+---
+
+## 10. (v1.1.0 실기기 사례) 앱 사용 기록 권한을 켰는데 홈·자기 화면에서도 고양이가 안 나옴
+- **증상**: `PACKAGE_USAGE_STATS`를 허용하자 바탕화면(홈)과 Pocket Mischief 설정 화면에서도 고양이가 사라지고, "항상 표시" 토글을 눌러도 반응이 없음.
+- **근본 원인**:
+  1. v1.0.0에서는 `alwaysShowMode`가 "Usage 권한이 없을 때만 동작하는 폴백"으로 묶여 있어, 권한을 켜는 순간 `allowedAppPackages` 체크 분기로 강제 진입했습니다.
+  2. `AppUsageDetector` 초기 조회 범위가 짧아 앱 전환 직후가 아니면 `null`을 반환하는 경우가 있었습니다.
+- **해결 방법 (v1.1.0)**:
+  - `alwaysShowMode`("모든 화면에서 항상 표시")를 권한 유무와 완전히 분리해, ON이면 홈·설정 화면·모든 앱에서 무조건 표시되도록 수정.
+  - `AppUsageDetector`에 5분 초기 탐색 + `queryUsageStats(INTERVAL_DAILY)` 폴백 추가.
+
+---
+
+## 11. (v1.1.0 실기기 사례) Galaxy Z Flip 바깥화면(Flex Window)에 고양이가 안 보임
+- **증상**: Z Fold용 `WindowMetrics` 리사이즈 대응만 넣었더니 Z Flip을 접었을 때 바깥화면에 고양이가 표시되지 않음.
+- **근본 원인**: Galaxy Z Fold는 `Display 0`의 크기만 바뀌지만, **Galaxy Z Flip의 Flex Window는 별도의 세컨더리 디스플레이(`displayId != Display.DEFAULT_DISPLAY`)**입니다. 또한 폰을 접으면 `ACTION_SCREEN_OFF`가 발생해 메인 루프가 멈출 수 있습니다.
+- **진단 방법**:
+  ```bash
+  adb shell dumpsys display | grep -E "DisplayDeviceInfo|mDisplayId|mState"
+  adb logcat -s PocketMischiefOverlay:I PocketMischiefOverlay:W
+  ```
+- **해결 방법 (v1.1.0)**:
+  - `DisplayManager.displays`에서 세컨더리 디스플레이를 찾아 `createWindowContext(secondaryDisplay, TYPE_APPLICATION_OVERLAY, null)`로 `64dp x 64dp` 전용 오버레이 부착.
+  - 커버 오버레이가 활성화된 동안에는 내부 화면이 꺼져도 프레임 루프를 유지하도록 수정.
+  - **Samsung One UI 참고 사항**: 일부 One UI 빌드에서는 OS 보안 정책상 잠긴 커버 화면/기본 위젯 위에 서드파티 `TYPE_APPLICATION_OVERLAY` 부착을 제한할 수 있습니다(`logcat`에 `PocketMischiefOverlay:W`로 표시). 이 경우 Good Lock > MultiStar(I ♡ Galaxy Foldable) 커버 런처 환경이나 커버 잠금 해제 상태에서 테스트하면 동작을 확인할 수 있습니다.
+
+---
+
+## 12. (v1.1.0 실기기 사례) 최근 앱 목록에서 닫았는데도 고양이가 계속 남아 있음
+- **증상**: 최근 앱(멀티태스킹) 화면에서 Pocket Mischief를 위로 스와이프해 닫았는데도 고양이와 상단 알림이 사라지지 않음.
+- **근본 원인**: 서비스가 `START_STICKY`로 동작하고 `android:stopWithTask="true"` 및 `onTaskRemoved()` 정리가 없어 OS가 서비스를 유지/재시작함.
+- **해결 방법 (v1.1.0)**: `AndroidManifest.xml`에 `android:stopWithTask="true"`, `onStartCommand()` 반환값 `START_NOT_STICKY`, `onTaskRemoved()`에서 모든 오버레이 제거 + `stopForeground(STOP_FOREGROUND_REMOVE)` + `stopSelf()` 구현.
+
+---
+
+## 13. (v1.1.0) 실제 앱 아이콘 던지기 클릭 차단 / 앱 상단 벽타기가 기본 모드로만 동작할 때
+- **증상**: 아이콘 던지기 시 실제 앱 아이콘 대신 주황색 "APP" 아이콘이 날아가거나, 벽타기 시 앱 툴바가 아닌 상태바 맨 위로만 올라감.
+- **근본 원인**: 선택 권한인 **화면 인식 권한 (접근성)**(`PetAccessibilityService`)이 아직 켜지지 않았음.
+- **해결 방법**:
+  1. 앱 내 **화면 인식 권한 (접근성) [선택]** → `설정` → 설치된 앱 → **Pocket Mischief 화면 인식** ON.
+  2. Android 13+에서 사이드로드 APK의 접근성 토글이 "제한된 설정"으로 비활성화되어 있다면: Android 설정 > 앱 > Pocket Mischief > 우측 상단 점 3개(⋮) > **제한된 설정 허용**을 먼저 누른 뒤 접근성에서 켜면 됩니다.

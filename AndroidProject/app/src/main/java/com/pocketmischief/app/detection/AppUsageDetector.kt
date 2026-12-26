@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Process
+import com.pocketmischief.app.accessibility.PetAccessibilityService
 
 data class InstalledAppInfo(
     val packageName: String,
@@ -42,18 +43,22 @@ class AppUsageDetector(private val context: Context) {
     }
 
     /**
-     * Queries UsageEvents incrementally and caches the last resumed foreground package,
-     * so quiet periods without app switches never return null.
+     * Queries UsageEvents with a 5-minute cold-start lookback and falls back to
+     * queryUsageStats(INTERVAL_DAILY) sorted by lastTimeUsed so the current foreground
+     * package is detected immediately instead of returning null.
      */
     fun getCurrentForegroundPackage(): String? {
-        if (!hasUsageStatsPermission()) return null
-        val usm = usageStatsManager ?: return null
+        if (!hasUsageStatsPermission()) {
+            return PetAccessibilityService.getActiveWindowPackage()
+        }
+        val usm = usageStatsManager ?: return cachedForegroundPackage
 
         val now = System.currentTimeMillis()
-        val start = if (lastQueryTimeMs == 0L) {
-            now - 60_000L
+        val isColdStart = (cachedForegroundPackage == null || lastQueryTimeMs == 0L)
+        val start = if (isColdStart) {
+            now - 300_000L
         } else {
-            (lastQueryTimeMs - 1_000L).coerceAtLeast(now - 60_000L)
+            (lastQueryTimeMs - 1_500L).coerceAtLeast(now - 300_000L)
         }
         lastQueryTimeMs = now
 
@@ -68,11 +73,20 @@ class AppUsageDetector(private val context: Context) {
                     cachedForegroundPackage = event.packageName
                 }
             }
+
+            // Cold-start fallback: if no ACTIVITY_RESUMED in the last 5 minutes, use queryUsageStats
+            if (cachedForegroundPackage == null) {
+                val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 300_000L, now)
+                val recent = stats?.maxByOrNull { it.lastTimeUsed }
+                if (recent != null && !recent.packageName.isNullOrEmpty() && recent.lastTimeUsed > 0L) {
+                    cachedForegroundPackage = recent.packageName
+                }
+            }
         } catch (_: Exception) {
             // Ignore transient security/system errors
         }
 
-        return cachedForegroundPackage
+        return cachedForegroundPackage ?: PetAccessibilityService.getActiveWindowPackage()
     }
 
     fun resetCache() {

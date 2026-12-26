@@ -50,9 +50,18 @@ class PetSettings(context: Context) {
         get() = prefs.getBoolean(KEY_LOAF, true)
         set(value) = prefs.edit().putBoolean(KEY_LOAF, value).apply()
 
-    var allowWithoutUsagePermission: Boolean
-        get() = prefs.getBoolean(KEY_ALLOW_WITHOUT_USAGE, true)
-        set(value) = prefs.edit().putBoolean(KEY_ALLOW_WITHOUT_USAGE, value).apply()
+    var wallClimbEnabled: Boolean
+        get() = prefs.getBoolean(KEY_WALL_CLIMB, true)
+        set(value) = prefs.edit().putBoolean(KEY_WALL_CLIMB, value).apply()
+
+    /**
+     * When true, ALWAYS show the pet on every screen (Home Screen, Pocket Mischief itself,
+     * and all apps) regardless of whether PACKAGE_USAGE_STATS is granted or allowedAppPackages is empty.
+     * When false, show ONLY on apps selected in allowedAppPackages (requires PACKAGE_USAGE_STATS).
+     */
+    var alwaysShowMode: Boolean
+        get() = prefs.getBoolean(KEY_ALWAYS_SHOW, true)
+        set(value) = prefs.edit().putBoolean(KEY_ALWAYS_SHOW, value).apply()
 
     var serviceEnabled: Boolean
         get() = prefs.getBoolean(KEY_SERVICE_ENABLED, false)
@@ -68,7 +77,8 @@ class PetSettings(context: Context) {
         private const val KEY_THROW_ICON = "throw_icon_enabled"
         private const val KEY_PEEK_BUBBLE = "peek_bubble_enabled"
         private const val KEY_LOAF = "loaf_enabled"
-        private const val KEY_ALLOW_WITHOUT_USAGE = "allow_without_usage_perm"
+        private const val KEY_WALL_CLIMB = "wall_climb_enabled"
+        private const val KEY_ALWAYS_SHOW = "always_show_mode"
         private const val KEY_SERVICE_ENABLED = "service_enabled"
         const val DEFAULT_CHARACTER = "cat_momo"
         val AVAILABLE_CHARACTERS = listOf("cat_momo", "cat_luna", "cat_coco")

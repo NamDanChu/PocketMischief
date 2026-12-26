@@ -5,24 +5,38 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.util.Log
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import com.pocketmischief.app.character.AnimationPlayer
 import com.pocketmischief.app.character.Layer2EffectType
 
 /**
- * Manages the 2-layer overlay architecture:
- * - Layer 1: Small 96dp x 96dp PetOverlayView (touchable for drag & tap, clamped via WindowMetrics)
- * - Layer 2: Temporary fullscreen transparent EffectOverlayView (FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE)
- *   added ONLY during out-of-bounds effects (Bite-Open, Throw Icon, Peek Bubble) and removed immediately after.
+ * Manages:
+ * - Main Layer-1 PetOverlayView (96dp x 96dp)
+ * - Secondary Display (Galaxy Z Flip outer Flex Window) PetOverlayView (64dp x 64dp)
+ * - Layer-2 temporary fullscreen EffectOverlayView (Bite-Open, Real Icon Throw/Return, Peek Bubble)
+ * - Temporary IconBlockerOverlayView (touch-absorbing blocker at exact thrown icon bounds)
  */
 class OverlayManager(private val context: Context) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+
     private var petView: PetOverlayView? = null
     private var petParams: WindowManager.LayoutParams? = null
     private var effectView: EffectOverlayView? = null
+    private var iconBlockerView: IconBlockerOverlayView? = null
+
+    // Secondary display (Galaxy Z Flip outer cover / Flex Window)
+    private var coverDisplayId: Int? = null
+    private var coverWindowManager: WindowManager? = null
+    private var coverPetView: PetOverlayView? = null
+    private var coverPetParams: WindowManager.LayoutParams? = null
 
     private var maxObservedWidthDp: Int = 0
     private var isFoldableDeviceDetected: Boolean = false
@@ -51,6 +65,8 @@ class OverlayManager(private val context: Context) {
             Rect(0, topInset, size.x.coerceAtLeast(petSizePx), size.y.coerceAtLeast(petSizePx + topInset))
         }
     }
+
+    fun getStatusBarBottomY(): Int = getSafeBounds().top
 
     fun isNarrowFoldCoverDisplay(): Boolean {
         val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
@@ -91,6 +107,8 @@ class OverlayManager(private val context: Context) {
 
     fun detachPet() {
         removeLayer2Effect()
+        removeIconBlocker()
+        detachCoverPet()
         petView?.let { v ->
             runCatching { windowManager.removeView(v) }
         }
@@ -123,6 +141,24 @@ class OverlayManager(private val context: Context) {
         return hitHorizontalEdge
     }
 
+    fun movePetNear(targetCenterX: Int, targetCenterY: Int) {
+        val v = petView ?: return
+        val p = petParams ?: return
+        val bounds = getSafeBounds()
+        val maxX = (bounds.right - p.width).coerceAtLeast(bounds.left)
+        val maxY = (bounds.bottom - p.height).coerceAtLeast(bounds.top)
+        p.x = (targetCenterX - p.width / 2).coerceIn(bounds.left, maxX)
+        p.y = (targetCenterY - p.height / 2).coerceIn(bounds.top, maxY)
+        runCatching { windowManager.updateViewLayout(v, p) }
+    }
+
+    fun getPetTopY(): Int = petParams?.y ?: getSafeBounds().top
+
+    fun getPetCenter(): Point {
+        val p = petParams ?: return Point(240, 480)
+        return Point(p.x + p.width / 2, p.y + p.height / 2)
+    }
+
     fun onDisplayMetricsChanged() {
         val v = petView ?: return
         val p = petParams ?: return
@@ -137,20 +173,125 @@ class OverlayManager(private val context: Context) {
         runCatching { windowManager.updateViewLayout(v, p) }
     }
 
-    fun getPetCenter(): Point {
-        val p = petParams ?: return Point(240, 480)
-        return Point(p.x + p.width / 2, p.y + p.height / 2)
+    // --- Galaxy Z Flip Secondary Cover Display (Flex Window) ---
+
+    fun syncSecondaryCoverDisplay(
+        enabled: Boolean,
+        player: AnimationPlayer,
+        onTap: () -> Unit
+    ) {
+        if (!enabled) {
+            detachCoverPet()
+            return
+        }
+        val dm = displayManager ?: return
+        val secondary = dm.displays.firstOrNull { d ->
+            d.displayId != Display.DEFAULT_DISPLAY && d.state != Display.STATE_OFF
+        }
+        if (secondary == null) {
+            detachCoverPet()
+            return
+        }
+        if (coverDisplayId == secondary.displayId && coverPetView != null) {
+            return
+        }
+        detachCoverPet()
+        runCatching {
+            val coverCtx: Context = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                context.createWindowContext(
+                    secondary,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    null
+                )
+            } else {
+                context.createDisplayContext(secondary)
+            }
+            val coverWm = coverCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val coverDensity = coverCtx.resources.displayMetrics.density.coerceAtLeast(1f)
+            val sizePx = (64f * coverDensity).toInt()
+            val coverW = coverCtx.resources.displayMetrics.widthPixels.coerceAtLeast(sizePx)
+            val coverH = coverCtx.resources.displayMetrics.heightPixels.coerceAtLeast(sizePx)
+
+            val params = WindowManager.LayoutParams(
+                sizePx,
+                sizePx,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = ((coverW - sizePx) / 2).coerceAtLeast(0)
+                y = (coverH - sizePx - (16f * coverDensity).toInt()).coerceAtLeast(0)
+            }
+
+            val view = PetOverlayView(
+                context = coverCtx,
+                player = player,
+                onDragStart = {},
+                onDragMove = { dx, dy ->
+                    val maxX = (coverW - params.width).coerceAtLeast(0)
+                    val maxY = (coverH - params.height).coerceAtLeast(0)
+                    params.x = (params.x + dx).coerceIn(0, maxX)
+                    params.y = (params.y + dy).coerceIn(0, maxY)
+                    runCatching { coverWm.updateViewLayout(coverPetView, params) }
+                },
+                onDragEnd = {},
+                onTap = onTap
+            )
+
+            coverWm.addView(view, params)
+            coverDisplayId = secondary.displayId
+            coverWindowManager = coverWm
+            coverPetView = view
+            coverPetParams = params
+            Log.i(TAG, "Attached cover overlay on secondary displayId=${secondary.displayId} (${coverW}x${coverH})")
+        }.onFailure { err ->
+            Log.w(TAG, "Secondary cover display overlay unavailable on this device/One UI build: ${err.message}")
+            detachCoverPet()
+        }
     }
 
-    fun showLayer2Effect(type: Layer2EffectType, biteFrames: List<Bitmap>) {
+    fun hasActiveCoverOverlay(): Boolean = coverPetView != null
+
+    fun invalidateCoverPet() {
+        coverPetView?.invalidate()
+    }
+
+    fun detachCoverPet() {
+        val wm = coverWindowManager
+        val v = coverPetView
+        if (wm != null && v != null) {
+            runCatching { wm.removeView(v) }
+        }
+        coverDisplayId = null
+        coverWindowManager = null
+        coverPetView = null
+        coverPetParams = null
+    }
+
+    // --- Layer 2 Fullscreen Effect Overlay ---
+
+    fun showLayer2Effect(
+        type: Layer2EffectType,
+        biteFrames: List<Bitmap>,
+        originOverride: Point? = null,
+        iconBitmap: Bitmap? = null,
+        iconLabel: String? = null,
+        onComplete: (() -> Unit)? = null
+    ) {
         removeLayer2Effect()
-        val origin = getPetCenter()
+        val origin = originOverride ?: getPetCenter()
         val view = EffectOverlayView(
             context = context,
             effectType = type,
             originPoint = origin,
             biteFrames = biteFrames,
-            onFinished = { removeLayer2Effect() }
+            iconBitmap = iconBitmap,
+            iconLabel = iconLabel,
+            onFinished = {
+                removeLayer2Effect()
+                onComplete?.invoke()
+            }
         )
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -170,5 +311,51 @@ class OverlayManager(private val context: Context) {
             runCatching { windowManager.removeView(ev) }
         }
         effectView = null
+    }
+
+    // --- Temporary Thrown-Icon Click Blocker Overlay ---
+
+    fun showIconBlocker(
+        iconBounds: Rect,
+        appLabel: String,
+        durationMs: Long = 6000L,
+        onExpired: () -> Unit
+    ) {
+        removeIconBlocker()
+        val view = IconBlockerOverlayView(
+            context = context,
+            appLabel = appLabel,
+            durationMs = durationMs,
+            onExpired = {
+                removeIconBlocker()
+                onExpired()
+            }
+        )
+        val params = WindowManager.LayoutParams(
+            iconBounds.width().coerceAtLeast(64),
+            iconBounds.height().coerceAtLeast(64),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            // Intentionally NO FLAG_NOT_TOUCHABLE so taps on this thrown icon are blocked!
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = iconBounds.left
+            y = iconBounds.top
+        }
+        iconBlockerView = view
+        runCatching { windowManager.addView(view, params) }
+    }
+
+    fun removeIconBlocker() {
+        iconBlockerView?.let { bv ->
+            runCatching { windowManager.removeView(bv) }
+        }
+        iconBlockerView = null
+    }
+
+    companion object {
+        private const val TAG = "PocketMischiefOverlay"
     }
 }

@@ -12,9 +12,7 @@ import com.pocketmischief.app.character.AnimationPlayer
 import kotlin.math.hypot
 
 /**
- * Layer-1 Overlay View (96dp x 96dp).
- * Uses rawX/rawY and ViewConfiguration.scaledTouchSlop to cleanly separate
- * dragging from tapping without jitter. Never calls invalidate() inside onDraw().
+ * Layer-1 Overlay View. Supports horizontal flip and 90-degree rotation for wall climbing.
  */
 class PetOverlayView(
     context: Context,
@@ -40,6 +38,9 @@ class PetOverlayView(
         val bmp = player.currentFrameBitmap() ?: return
         dstRect.set(0, 0, width, height)
         canvas.save()
+        if (player.rotationDegrees != 0f) {
+            canvas.rotate(player.rotationDegrees, width / 2f, height / 2f)
+        }
         if (player.flipHorizontal) {
             canvas.scale(-1f, 1f, width / 2f, height / 2f)
         }

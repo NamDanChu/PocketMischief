@@ -11,6 +11,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Point
+import android.graphics.drawable.Drawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
@@ -20,6 +24,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.pocketmischief.app.MainActivity
 import com.pocketmischief.app.R
+import com.pocketmischief.app.accessibility.PetAccessibilityService
 import com.pocketmischief.app.character.AnimationPlayer
 import com.pocketmischief.app.character.CharacterController
 import com.pocketmischief.app.character.Layer2EffectType
@@ -27,13 +32,15 @@ import com.pocketmischief.app.detection.AppUsageDetector
 import com.pocketmischief.app.overlay.OverlayManager
 import com.pocketmischief.app.overlay.PetOverlayView
 import com.pocketmischief.app.settings.PetSettings
+import kotlin.random.Random
 
 /**
- * v0.4.0 Complete 2-Layer Overlay Foreground Service:
- * - Android 14/15+ specialUse Foreground Service + Pause/Resume & Stop notification actions
- * - Layer-1 PetOverlayView + Layer-2 temporary fullscreen EffectOverlayView
- * - Bottom-up Bite-Open effect triggered when entering a selected target app (and via preview)
- * - ACTION_SCREEN_OFF/ON battery optimization & Galaxy Z Fold cover display adaptation
+ * v1.1.0 Foreground Service:
+ * 1) Decoupled alwaysShowMode (shows on Home + Pocket Mischief + all apps even when UsageStats is granted)
+ * 2) Galaxy Z Flip secondary cover display (Flex Window) + Z Fold narrow cover display support
+ * 3) Real app icon recognition, throw, 6s temporary click-block, and return animation via AccessibilityService
+ * 4) YouTube Music-style clean shutdown when swiped away from Recent Apps (stopWithTask + START_NOT_STICKY + onTaskRemoved)
+ * 5) Wall-climbing & riding on the detected active app top toolbar/edge
  */
 class PetOverlayService : Service() {
 
@@ -49,7 +56,7 @@ class PetOverlayService : Service() {
     private var isPaused = false
     private var isScreenOn = true
     private var hiddenByFoldCover = false
-    private var visibleForCurrentApp = false
+    private var visibleForCurrentApp = true
     private var loadedCharacterId: String = ""
     private var lastTriggeredAllowedPackage: String? = null
 
@@ -59,7 +66,11 @@ class PetOverlayService : Service() {
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenOn = false
                     overlayManager.removeLayer2Effect()
+                    overlayManager.removeIconBlocker()
                     stopLoops()
+                    // Z Flip closed -> main screen turns off while secondary cover display turns on
+                    syncCoverDisplay()
+                    startLoopsIfNeeded()
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     isScreenOn = true
@@ -87,6 +98,7 @@ class PetOverlayService : Service() {
                 controller.onAnimationFinished()
             }
             petView?.invalidate()
+            overlayManager.invalidateCoverPet()
             handler.postDelayed(this, player.frameDelayMs())
         }
     }
@@ -123,15 +135,23 @@ class PetOverlayService : Service() {
         player.loadCharacter(loadedCharacterId)
 
         controller = CharacterController(
-            onStateChanged = { _, animName, flipX ->
+            onStateChanged = { _, animName, flipX, rotationDeg ->
                 player.flipHorizontal = flipX
+                player.rotationDegrees = rotationDeg
                 player.setAnimation(animName)
                 petView?.invalidate()
+                overlayManager.invalidateCoverPet()
             },
             onMoveDelta = { dx, dy -> overlayManager.movePetBy(dx, dy) },
+            getPetTopY = { overlayManager.getPetTopY() },
+            getTargetTopBarPetY = { computeTopBarPetY() },
             onTriggerLayer2Effect = { effect ->
                 if (!isPaused && isScreenOn && !hiddenByFoldCover) {
-                    overlayManager.showLayer2Effect(effect, player.getAnimationFrames("bite"))
+                    if (effect == Layer2EffectType.THROW_ICON) {
+                        triggerRealIconThrow()
+                    } else {
+                        overlayManager.showLayer2Effect(effect, player.getAnimationFrames("bite"))
+                    }
                 }
             }
         )
@@ -173,13 +193,18 @@ class PetOverlayService : Service() {
         when (intent?.action) {
             ACTION_TOGGLE_PAUSE -> {
                 isPaused = !isPaused
-                if (isPaused) overlayManager.removeLayer2Effect()
+                if (isPaused) {
+                    overlayManager.removeLayer2Effect()
+                    overlayManager.removeIconBlocker()
+                    overlayManager.detachCoverPet()
+                } else {
+                    syncCoverDisplay()
+                }
                 updateNotification()
                 applyVisibilityAndLoops()
             }
             ACTION_STOP -> {
-                settings.serviceEnabled = false
-                stopSelf()
+                shutdownCompletely()
             }
             ACTION_SETTINGS_UPDATED -> {
                 reloadSettings()
@@ -189,10 +214,40 @@ class PetOverlayService : Service() {
                 val effectType = runCatching {
                     Layer2EffectType.valueOf(typeName ?: Layer2EffectType.BITE_OPEN.name)
                 }.getOrDefault(Layer2EffectType.BITE_OPEN)
-                overlayManager.showLayer2Effect(effectType, player.getAnimationFrames("bite"))
+                if (effectType == Layer2EffectType.THROW_ICON) {
+                    triggerRealIconThrow()
+                } else {
+                    overlayManager.showLayer2Effect(effectType, player.getAnimationFrames("bite"))
+                }
+            }
+            ACTION_PREVIEW_WALL_CLIMB -> {
+                if (isPaused) {
+                    isPaused = false
+                    updateNotification()
+                }
+                visibleForCurrentApp = true
+                applyVisibilityAndLoops()
+                controller.triggerWallClimb()
             }
         }
-        return START_STICKY
+        // START_NOT_STICKY so Android does not resurrect the service after task removal
+        return START_NOT_STICKY
+    }
+
+    /**
+     * YouTube Music-style clean shutdown when user swipes the app away from Recent Apps.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        shutdownCompletely()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun shutdownCompletely() {
+        stopLoops()
+        overlayManager.detachPet()
+        settings.serviceEnabled = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -213,6 +268,7 @@ class PetOverlayService : Service() {
             loadedCharacterId = newChar
             player.loadCharacter(loadedCharacterId)
             petView?.invalidate()
+            overlayManager.invalidateCoverPet()
             updateNotification()
         }
         applyControllerSettings()
@@ -226,17 +282,41 @@ class PetOverlayService : Service() {
         controller.throwIconEnabled = settings.throwIconEnabled
         controller.peekBubbleEnabled = settings.peekBubbleEnabled
         controller.loafEnabled = settings.loafEnabled
+        controller.wallClimbEnabled = settings.wallClimbEnabled
     }
 
+    /**
+     * Fixed visibility evaluation:
+     * - alwaysShowMode == true -> ALWAYS visible on every screen (Home, Pocket Mischief, all apps)
+     * - alwaysShowMode == false -> visible ONLY when PACKAGE_USAGE_STATS is granted AND
+     *   allowedAppPackages contains the current foreground package.
+     */
     private fun evaluateAppVisibility() {
         val hasUsagePerm = usageDetector.hasUsageStatsPermission()
-        if (hasUsagePerm) {
+        val fg = if (hasUsagePerm) usageDetector.getCurrentForegroundPackage() else null
+
+        if (settings.alwaysShowMode) {
+            visibleForCurrentApp = true
+            // Still trigger Bite-Open when entering a selected target app if UsageStats is granted
+            if (hasUsagePerm && fg != null && fg != packageName && settings.allowedAppPackages.contains(fg)) {
+                if (fg != lastTriggeredAllowedPackage) {
+                    lastTriggeredAllowedPackage = fg
+                    if (settings.biteOpenEffectEnabled && !isPaused && isScreenOn && !hiddenByFoldCover) {
+                        overlayManager.showLayer2Effect(
+                            Layer2EffectType.BITE_OPEN,
+                            player.getAnimationFrames("bite")
+                        )
+                    }
+                }
+            } else {
+                lastTriggeredAllowedPackage = null
+            }
+        } else {
             val allowed = settings.allowedAppPackages
-            if (allowed.isEmpty()) {
+            if (!hasUsagePerm || allowed.isEmpty()) {
                 visibleForCurrentApp = false
                 lastTriggeredAllowedPackage = null
             } else {
-                val fg = usageDetector.getCurrentForegroundPackage()
                 val isAllowed = fg != null && fg != packageName && allowed.contains(fg)
                 visibleForCurrentApp = isAllowed
                 if (isAllowed && fg != lastTriggeredAllowedPackage) {
@@ -251,25 +331,101 @@ class PetOverlayService : Service() {
                     lastTriggeredAllowedPackage = null
                 }
             }
-        } else {
-            visibleForCurrentApp = settings.allowWithoutUsagePermission
-            lastTriggeredAllowedPackage = null
         }
         applyVisibilityAndLoops()
+    }
+
+    /**
+     * Computes the Y coordinate for the pet's top-left corner so its paws ride right on top
+     * of the active app's detected top toolbar/header bar (or status bar bottom as fallback).
+     */
+    private fun computeTopBarPetY(): Int {
+        val bounds = overlayManager.getSafeBounds()
+        val petH = overlayManager.petSizePx
+        val detectedLedge = PetAccessibilityService.getDetectedAppTopLedgeY()
+        val ledgeY = detectedLedge ?: bounds.top
+        val feetOverlap = (12f * resources.displayMetrics.density).toInt()
+        return (ledgeY - petH + feetOverlap).coerceIn(bounds.top, (bounds.bottom - petH).coerceAtLeast(bounds.top))
+    }
+
+    /**
+     * Recognizes a real visible app icon on screen via PetAccessibilityService,
+     * moves the cat near it, throws the real icon bitmap, blocks clicks on that exact spot
+     * for 6 seconds, and animates the icon flying back when the timer expires.
+     */
+    private fun triggerRealIconThrow() {
+        val icons = PetAccessibilityService.getDetectedIcons()
+        if (icons.isNotEmpty()) {
+            val target = icons[Random.nextInt(icons.size)]
+            val iconBmp = loadAppIconBitmap(target.packageName)
+            val origin = Point(target.bounds.centerX(), target.bounds.centerY())
+
+            overlayManager.movePetNear(origin.x, origin.y)
+            overlayManager.showIconBlocker(
+                iconBounds = target.bounds,
+                appLabel = target.label,
+                durationMs = ICON_BLOCK_DURATION_MS,
+                onExpired = {
+                    if (!isPaused && isScreenOn) {
+                        overlayManager.showLayer2Effect(
+                            type = Layer2EffectType.RETURN_ICON,
+                            biteFrames = emptyList(),
+                            originOverride = origin,
+                            iconBitmap = iconBmp,
+                            iconLabel = target.label
+                        )
+                    }
+                }
+            )
+            overlayManager.showLayer2Effect(
+                type = Layer2EffectType.THROW_ICON,
+                biteFrames = emptyList(),
+                originOverride = origin,
+                iconBitmap = iconBmp,
+                iconLabel = target.label
+            )
+        } else {
+            // Fallback when AccessibilityService is off or no home-screen icon is visible
+            overlayManager.showLayer2Effect(
+                type = Layer2EffectType.THROW_ICON,
+                biteFrames = emptyList()
+            )
+        }
+    }
+
+    private fun loadAppIconBitmap(pkg: String): Bitmap? {
+        return runCatching {
+            val drawable: Drawable = packageManager.getApplicationIcon(pkg)
+            val size = (64f * resources.displayMetrics.density).toInt().coerceAtLeast(96)
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(canvas)
+            bmp
+        }.getOrNull()
     }
 
     private fun refreshFoldDisplayState() {
         overlayManager.onDisplayMetricsChanged()
         val isCover = overlayManager.isNarrowFoldCoverDisplay()
         hiddenByFoldCover = isCover && !settings.showOnFoldCoverScreen
+        syncCoverDisplay()
         applyVisibilityAndLoops()
+    }
+
+    private fun syncCoverDisplay() {
+        overlayManager.syncSecondaryCoverDisplay(
+            enabled = settings.showOnFoldCoverScreen && !isPaused,
+            player = player,
+            onTap = { controller.onTap() }
+        )
     }
 
     private fun shouldShowPet(): Boolean =
         !isPaused && !hiddenByFoldCover && visibleForCurrentApp
 
     private fun shouldRunAnimLoop(): Boolean =
-        isScreenOn && shouldShowPet()
+        !isPaused && ((isScreenOn && shouldShowPet()) || overlayManager.hasActiveCoverOverlay())
 
     private fun applyVisibilityAndLoops() {
         overlayManager.setPetVisible(shouldShowPet())
@@ -279,11 +435,13 @@ class PetOverlayService : Service() {
     private fun startLoopsIfNeeded() {
         handler.removeCallbacks(frameRunnable)
         handler.removeCallbacks(usagePollRunnable)
-        if (!isScreenOn || isPaused) return
+        if (isPaused) return
         if (shouldRunAnimLoop()) {
             handler.post(frameRunnable)
         }
-        handler.postDelayed(usagePollRunnable, USAGE_POLL_INTERVAL_MS)
+        if (isScreenOn) {
+            handler.postDelayed(usagePollRunnable, USAGE_POLL_INTERVAL_MS)
+        }
     }
 
     private fun stopLoops() {
@@ -347,10 +505,12 @@ class PetOverlayService : Service() {
         private const val CHANNEL_ID = "pocket_mischief_overlay"
         private const val NOTIF_ID = 1001
         private const val USAGE_POLL_INTERVAL_MS = 1000L
+        private const val ICON_BLOCK_DURATION_MS = 6000L
         const val ACTION_TOGGLE_PAUSE = "com.pocketmischief.app.ACTION_TOGGLE_PAUSE"
         const val ACTION_STOP = "com.pocketmischief.app.ACTION_STOP"
         const val ACTION_SETTINGS_UPDATED = "com.pocketmischief.app.ACTION_SETTINGS_UPDATED"
         const val ACTION_PREVIEW_EFFECT = "com.pocketmischief.app.ACTION_PREVIEW_EFFECT"
+        const val ACTION_PREVIEW_WALL_CLIMB = "com.pocketmischief.app.ACTION_PREVIEW_WALL_CLIMB"
         const val EXTRA_EFFECT_TYPE = "extra_effect_type"
     }
 }

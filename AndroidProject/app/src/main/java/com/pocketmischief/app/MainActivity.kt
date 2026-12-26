@@ -27,6 +27,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.pocketmischief.app.accessibility.PetAccessibilityService
 import com.pocketmischief.app.character.AnimationPlayer
 import com.pocketmischief.app.character.Layer2EffectType
 import com.pocketmischief.app.detection.AppUsageDetector
@@ -46,22 +47,26 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnOverlayPerm: MaterialButton
     private lateinit var tvUsagePermStatus: TextView
     private lateinit var btnUsagePerm: MaterialButton
+    private lateinit var tvAccessibilityPermStatus: TextView
+    private lateinit var btnAccessibilityPerm: MaterialButton
     private lateinit var tvNotifPermStatus: TextView
     private lateinit var btnNotifPerm: MaterialButton
     private lateinit var characterContainer: LinearLayout
     private lateinit var tvSelectedAppsSummary: TextView
     private lateinit var btnSelectApps: MaterialButton
-    private lateinit var switchAllowWithoutUsage: MaterialSwitch
+    private lateinit var switchAlwaysShow: MaterialSwitch
     private lateinit var tvIntensityDesc: TextView
     private lateinit var toggleIntensity: MaterialButtonToggleGroup
     private lateinit var switchBiteOpen: MaterialSwitch
     private lateinit var switchFoldCover: MaterialSwitch
+    private lateinit var switchWallClimb: MaterialSwitch
     private lateinit var switchThrowIcon: MaterialSwitch
     private lateinit var switchPeekBubble: MaterialSwitch
     private lateinit var switchLoaf: MaterialSwitch
     private lateinit var btnPreviewBite: MaterialButton
     private lateinit var btnPreviewThrow: MaterialButton
     private lateinit var btnPreviewBubble: MaterialButton
+    private lateinit var btnPreviewWallClimb: MaterialButton
 
     private val characterCards = mutableMapOf<String, View>()
     private var suppressSwitchCallbacks = false
@@ -97,22 +102,26 @@ class MainActivity : AppCompatActivity() {
         btnOverlayPerm = findViewById(R.id.btnOverlayPerm)
         tvUsagePermStatus = findViewById(R.id.tvUsagePermStatus)
         btnUsagePerm = findViewById(R.id.btnUsagePerm)
+        tvAccessibilityPermStatus = findViewById(R.id.tvAccessibilityPermStatus)
+        btnAccessibilityPerm = findViewById(R.id.btnAccessibilityPerm)
         tvNotifPermStatus = findViewById(R.id.tvNotifPermStatus)
         btnNotifPerm = findViewById(R.id.btnNotifPerm)
         characterContainer = findViewById(R.id.characterContainer)
         tvSelectedAppsSummary = findViewById(R.id.tvSelectedAppsSummary)
         btnSelectApps = findViewById(R.id.btnSelectApps)
-        switchAllowWithoutUsage = findViewById(R.id.switchAllowWithoutUsage)
+        switchAlwaysShow = findViewById(R.id.switchAlwaysShow)
         tvIntensityDesc = findViewById(R.id.tvIntensityDesc)
         toggleIntensity = findViewById(R.id.toggleIntensity)
         switchBiteOpen = findViewById(R.id.switchBiteOpen)
         switchFoldCover = findViewById(R.id.switchFoldCover)
+        switchWallClimb = findViewById(R.id.switchWallClimb)
         switchThrowIcon = findViewById(R.id.switchThrowIcon)
         switchPeekBubble = findViewById(R.id.switchPeekBubble)
         switchLoaf = findViewById(R.id.switchLoaf)
         btnPreviewBite = findViewById(R.id.btnPreviewBite)
         btnPreviewThrow = findViewById(R.id.btnPreviewThrow)
         btnPreviewBubble = findViewById(R.id.btnPreviewBubble)
+        btnPreviewWallClimb = findViewById(R.id.btnPreviewWallClimb)
     }
 
     private fun setupCharacterCards() {
@@ -176,6 +185,13 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "설정 > 앱 사용 기록 접근에서 허용해 주세요.", Toast.LENGTH_SHORT).show()
             }
         }
+        btnAccessibilityPerm.setOnClickListener {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }.onFailure {
+                Toast.makeText(this, "설정 > 접근성 > 설치된 앱 > Pocket Mischief 화면 인식을 켜주세요.", Toast.LENGTH_LONG).show()
+            }
+        }
         btnNotifPerm.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -186,9 +202,9 @@ class MainActivity : AppCompatActivity() {
 
         btnSelectApps.setOnClickListener { showAppPickerDialog() }
 
-        switchAllowWithoutUsage.setOnCheckedChangeListener { _, isChecked ->
+        switchAlwaysShow.setOnCheckedChangeListener { _, isChecked ->
             if (suppressSwitchCallbacks) return@setOnCheckedChangeListener
-            settings.allowWithoutUsagePermission = isChecked
+            settings.alwaysShowMode = isChecked
             updateSelectedAppsSummary()
             notifyServiceSettingsUpdated()
         }
@@ -217,6 +233,12 @@ class MainActivity : AppCompatActivity() {
             notifyServiceSettingsUpdated()
         }
 
+        switchWallClimb.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitchCallbacks) return@setOnCheckedChangeListener
+            settings.wallClimbEnabled = isChecked
+            notifyServiceSettingsUpdated()
+        }
+
         switchThrowIcon.setOnCheckedChangeListener { _, isChecked ->
             if (suppressSwitchCallbacks) return@setOnCheckedChangeListener
             settings.throwIconEnabled = isChecked
@@ -238,6 +260,7 @@ class MainActivity : AppCompatActivity() {
         btnPreviewBite.setOnClickListener { triggerPreviewEffect(Layer2EffectType.BITE_OPEN) }
         btnPreviewThrow.setOnClickListener { triggerPreviewEffect(Layer2EffectType.THROW_ICON) }
         btnPreviewBubble.setOnClickListener { triggerPreviewEffect(Layer2EffectType.PEEK_BUBBLE) }
+        btnPreviewWallClimb.setOnClickListener { triggerPreviewWallClimb() }
     }
 
     private fun triggerPreviewEffect(effectType: Layer2EffectType) {
@@ -255,12 +278,27 @@ class MainActivity : AppCompatActivity() {
         syncUiFromSettings()
     }
 
+    private fun triggerPreviewWallClimb() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "미리보기를 위해 오버레이 권한을 먼저 허용해 주세요.", Toast.LENGTH_SHORT).show()
+            openOverlayPermissionSettings()
+            return
+        }
+        settings.serviceEnabled = true
+        val intent = Intent(this, PetOverlayService::class.java).apply {
+            action = PetOverlayService.ACTION_PREVIEW_WALL_CLIMB
+        }
+        ContextCompat.startForegroundService(this, intent)
+        syncUiFromSettings()
+    }
+
     private fun syncUiFromSettings() {
         suppressSwitchCallbacks = true
         switchService.isChecked = settings.serviceEnabled && Settings.canDrawOverlays(this)
-        switchAllowWithoutUsage.isChecked = settings.allowWithoutUsagePermission
+        switchAlwaysShow.isChecked = settings.alwaysShowMode
         switchBiteOpen.isChecked = settings.biteOpenEffectEnabled
         switchFoldCover.isChecked = settings.showOnFoldCoverScreen
+        switchWallClimb.isChecked = settings.wallClimbEnabled
         switchThrowIcon.isChecked = settings.throwIconEnabled
         switchPeekBubble.isChecked = settings.peekBubbleEnabled
         switchLoaf.isChecked = settings.loafEnabled
@@ -296,11 +334,19 @@ class MainActivity : AppCompatActivity() {
 
         val usageOk = usageDetector.hasUsageStatsPermission()
         tvUsagePermStatus.text = if (usageOk) {
-            "허용됨 (선택한 앱에서만 고양이가 등장해요)"
+            "허용됨 (선택한 앱 전용 표시·물어뜯기 등장 사용 가능)"
         } else {
-            "미허용 (없어도 기본 모드로 바로 사용 가능)"
+            "미허용 (항상 표시 모드는 바로 동작해요)"
         }
         btnUsagePerm.text = if (usageOk) "완료" else "설정"
+
+        val accOk = PetAccessibilityService.isAccessibilityEnabled(this)
+        tvAccessibilityPermStatus.text = if (accOk) {
+            "허용됨 (실제 아이콘 던지기·앱 상단 벽타기 활성)"
+        } else {
+            "미허용 (실제 아이콘 클릭 차단·앱 상단 인식에 필요)"
+        }
+        btnAccessibilityPerm.text = if (accOk) "완료" else "설정"
 
         val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -314,11 +360,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSelectedAppsSummary() {
         val count = settings.allowedAppPackages.size
-        if (count == 0) {
+        if (settings.alwaysShowMode) {
+            tvSelectedAppsSummary.text = if (count == 0) {
+                "항상 표시 ON (홈·모든 앱 표시 중 / 물어뜯기 대상 앱 0개)"
+            } else {
+                "항상 표시 ON (홈·모든 앱 표시 중 / 물어뜯기 대상 앱 ${count}개)"
+            }
+            tvSelectedAppsSummary.setTextColor(ContextCompat.getColor(this, R.color.pm_ok_text))
+        } else if (count == 0) {
             tvSelectedAppsSummary.text = "선택된 앱이 없으면 캐릭터가 나타나지 않습니다"
             tvSelectedAppsSummary.setTextColor(ContextCompat.getColor(this, R.color.pm_warn_text))
         } else {
-            tvSelectedAppsSummary.text = "선택된 앱 ${count}개에서 고양이가 나타납니다"
+            tvSelectedAppsSummary.text = "선택된 앱 ${count}개에서만 고양이가 나타납니다"
             tvSelectedAppsSummary.setTextColor(ContextCompat.getColor(this, R.color.pm_ok_text))
         }
     }

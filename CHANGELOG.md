@@ -4,6 +4,33 @@
 
 ---
 
+## v1.1.0 — Galaxy Z Flip 실기기 피드백 5종 반영
+### 변경 내용
+1. **모든 화면에서 항상 표시 & UsageStats 가시성 버그 수정**
+   - `alwaysShowMode`("모든 화면에서 항상 표시")를 `PACKAGE_USAGE_STATS` 권한 여부와 완전히 분리: ON일 때는 권한 유무·선택 앱 수와 무관하게 홈 화면, Pocket Mischief 자체 화면, 모든 앱에서 즉시 표시.
+   - `AppUsageDetector` 초기(cold-start) 조회 범위를 5분(`300_000ms`)으로 확장하고, `queryEvents()`에 최근 이벤트가 없을 경우 `queryUsageStats(INTERVAL_DAILY)`의 `lastTimeUsed` 최신 앱으로 폴백하도록 개선.
+2. **Galaxy Z Flip 바깥화면(Flex Window / 세컨더리 디스플레이) 지원**
+   - `OverlayManager.syncSecondaryCoverDisplay()` 추가: `DisplayManager.displays`에서 `displayId != DEFAULT_DISPLAY`인 활성 세컨더리 디스플레이를 감지해 `createWindowContext(display, TYPE_APPLICATION_OVERLAY, null)`로 `64dp x 64dp` 커버 전용 오버레이를 부착.
+   - Z Flip을 닫아 내부 메인 화면이 꺼져도(`ACTION_SCREEN_OFF`) 커버 디스플레이 오버레이가 활성화되어 있으면 프레임 루프를 유지해 바깥화면에서 고양이가 계속 움직이도록 개선.
+   - 특정 Samsung One UI 버전에서 서드파티 세컨더리 디스플레이 오버레이를 OS 차원에서 차단하는 경우에도 메인 오버레이가 죽지 않도록 `runCatching` 안전 처리 및 로그 기록.
+3. **실제 앱 아이콘 인식·던지기 + 6초 임시 클릭 차단 (`PetAccessibilityService` + `IconBlockerOverlayView`)**
+   - 선택 권한인 `PetAccessibilityService` 추가: 화면에 보이는 실제 런처 앱 아이콘(`DetectedAppIcon`)의 위치(`Rect`)와 패키지를 인식.
+   - `THROW_ICON` 발동 시 `PackageManager.getApplicationIcon()`으로 **실제 앱 아이콘 비트맵**을 가져와 던지고, 원래 아이콘 좌표에 터치를 가로채는 `IconBlockerOverlayView`(`FLAG_NOT_TOUCHABLE` 미사용)를 6초간 올려 **실제 클릭을 차단**("도망감! 6s" 카운트다운 + 탭 시 흔들림 피드백). 6초 후 `RETURN_ICON` 복귀 애니메이션과 함께 차단 창 자동 제거.
+4. **최근 앱 목록 스와이프 종료 시 완전 종료 (YouTube Music 스타일)**
+   - `AndroidManifest.xml`에 `android:stopWithTask="true"` 추가.
+   - `PetOverlayService.onStartCommand()` 반환값을 `START_NOT_STICKY`로 변경하고 `onTaskRemoved()`에서 모든 오버레이(메인·커버·이펙트·아이콘 차단) 정리 + `stopForeground(STOP_FOREGROUND_REMOVE)` + `stopSelf()` 호출.
+5. **실제 앱 상단 바 인식 및 벽타기·올라타기**
+   - `PetAccessibilityService`에서 실행 중인 앱의 상단 툴바/헤더 바(`Toolbar`, `ActionBar`, `toolbar/header/app_bar` ID 등) 하단 Y 좌표를 감지(접근성 미허용 시 상태바 하단으로 폴백).
+   - `CharacterController`에 `APPROACH_WALL → CLIMB_WALL(90° 회전 수직 등반) → TOP_BAR_WALK → TOP_BAR_LOAF` 상태 머신 추가 및 설정 화면에 **벽 타고 앱 상단 올라타기** 토글 + **벽타기 미리보기** 버튼 추가.
+
+### 왜 이렇게 설계했는가? (Why)
+- **Z Fold vs Z Flip 바깥화면의 근본적 차이**: Z Fold의 바깥화면은 `Display 0`의 해상도 전환이지만, Z Flip의 바깥화면(Flex Window)은 OS 수준에서 별도의 **세컨더리 디스플레이(`displayId != 0`)**입니다. 따라서 `createWindowContext(secondaryDisplay, ...)`로 전용 `WindowManager`를 얻어야 합니다.
+- **실제 아이콘 클릭 차단의 안전한 구현**: 런처 DB를 수정하지 않고도, 던져진 아이콘의 정확한 `Rect` 위에 6초 동안만 터치를 흡수하는 작은 오버레이(`IconBlockerOverlayView`)를 올렸다가 자동 제거하면 시스템 손상 없이 "진짜로 아이콘이 도망가서 안 눌리는" 장난을 구현할 수 있습니다.
+- **`stopWithTask="true"` + `START_NOT_STICKY` + `onTaskRemoved()` 3종 세트**: Android에서 `START_STICKY` 서비스는 최근 앱에서 스와이프해 닫아도 OS가 재시작시켜 버립니다. 3가지를 함께 적용해야 YouTube Music처럼 앱을 닫으면 깔끔하게 종료됩니다.
+
+---
+
+
 ## v1.0.0
 ### 추가 및 검증
 - `README.md`, `CHANGELOG.md`, `TROUBLESHOOTING.md` 작성

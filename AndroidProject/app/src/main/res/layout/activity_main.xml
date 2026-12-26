@@ -37,7 +37,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="화면 위 장난꾸러기 고양이 설정"
+                    android:text="화면 위 장난꾸러기 고양이 설정 (v1.1.0)"
                     android:textColor="@color/pm_text_sub"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -84,7 +84,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="상단 알림에서 언제든 일시정지/종료할 수 있어요"
+                    android:text="최근 앱 목록에서 닫으면 고양이도 함께 종료됩니다"
                     android:textColor="@color/pm_text_sub"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -187,13 +187,61 @@
                         android:id="@+id/tvUsagePermStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="지정 앱 감지·물어뜯기 효과에 필요 (없어도 기본 모드 가능)"
+                        android:text="선택한 앱 전용 표시·물어뜯기 등장 효과에 사용"
                         android:textColor="@color/pm_text_sub"
                         android:textSize="12sp" />
                 </LinearLayout>
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnUsagePerm"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:minWidth="76dp"
+                    android:paddingHorizontal="12dp"
+                    android:text="설정"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginVertical="4dp"
+                android:background="@color/pm_border" />
+
+            <!-- Accessibility Permission (Optional - Real Icon Throw + App Top Bar Climb) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="6dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="화면 인식 권한 (접근성) [선택]"
+                        android:textColor="@color/pm_text"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvAccessibilityPermStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="실제 앱 아이콘 던지기(일시 클릭 차단)·앱 상단 벽타기"
+                        android:textColor="@color/pm_text_sub"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAccessibilityPerm"
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="wrap_content"
                     android:layout_height="38dp"
@@ -278,7 +326,7 @@
                 android:weightSum="3" />
         </LinearLayout>
 
-        <!-- Target App Selection -->
+        <!-- Target App Selection & Always Show -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -286,6 +334,47 @@
             android:background="@drawable/bg_card_normal"
             android:orientation="vertical"
             android:padding="16dp">
+
+            <!-- Always Show Mode (Decoupled from UsageStats permission!) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="모든 화면에서 항상 표시"
+                        android:textColor="@color/pm_text"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="ON: 홈·모든 앱에서 항상 표시 / OFF: 선택한 앱에서만 표시"
+                        android:textColor="@color/pm_text_sub"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAlwaysShow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginVertical="10dp"
+                android:background="@color/pm_border" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -304,7 +393,7 @@
                         android:layout_height="wrap_content"
                         android:text="나올 앱 설정"
                         android:textColor="@color/pm_text"
-                        android:textSize="15sp"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -312,7 +401,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="선택된 앱이 없으면 캐릭터가 나타나지 않습니다"
+                        android:text="선택된 앱이 없으면(항상 표시 OFF 시) 캐릭터가 나타나지 않습니다"
                         android:textColor="@color/pm_warn_text"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -323,46 +412,6 @@
                     android:layout_height="40dp"
                     android:text="앱 선택"
                     android:textSize="13sp" />
-            </LinearLayout>
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginVertical="10dp"
-                android:background="@color/pm_border" />
-
-            <!-- Fallback toggle when usage permission is NOT granted -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="앱 감지 없이 항상 표시 (기본 모드)"
-                        android:textColor="@color/pm_text"
-                        android:textSize="14sp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="앱 사용 기록 권한이 없을 때도 고양이가 바로 등장해요"
-                        android:textColor="@color/pm_text_sub"
-                        android:textSize="12sp" />
-                </LinearLayout>
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchAllowWithoutUsage"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
             </LinearLayout>
         </LinearLayout>
 
@@ -486,7 +535,7 @@
                 android:layout_marginVertical="4dp"
                 android:background="@color/pm_border" />
 
-            <!-- Fold Cover Screen -->
+            <!-- Fold / Flip Cover Screen -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -503,20 +552,62 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="폴드 바깥화면(커버 디스플레이)에서도 표시"
+                        android:text="폴드/플립 바깥화면(커버 디스플레이) 표시"
                         android:textColor="@color/pm_text"
                         android:textSize="14sp" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="접었을 때도 화면 크기에 맞춰 고양이를 표시해요"
+                        android:text="Z Flip 플렉스 윈도우(세컨더리 디스플레이) 및 Z Fold 커버 지원"
                         android:textColor="@color/pm_text_sub"
                         android:textSize="12sp" />
                 </LinearLayout>
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchFoldCover"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginVertical="4dp"
+                android:background="@color/pm_border" />
+
+            <!-- Wall Climb & Top Bar Ride -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="6dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="벽 타고 앱 상단 올라타기"
+                        android:textColor="@color/pm_text"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="화면 옆 벽을 타고 올라가 실행 중인 앱 상단 바 위를 걸어요"
+                        android:textColor="@color/pm_text_sub"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchWallClimb"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content" />
             </LinearLayout>
@@ -539,7 +630,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="앱 아이콘 던지기 연출"
+                    android:text="실제 앱 아이콘 던지기 (+6초 클릭 차단)"
                     android:textColor="@color/pm_text"
                     android:textSize="14sp" />
 
@@ -607,7 +698,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="4dp"
-                android:text="2-레이어 이펙트 미리보기"
+                android:text="연출 &amp; 벽타기 미리보기"
                 android:textColor="@color/pm_text"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -623,6 +714,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
                 android:orientation="horizontal">
 
                 <com.google.android.material.button.MaterialButton
@@ -630,7 +722,7 @@
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
+                    android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:paddingHorizontal="6dp"
                     android:text="물어뜯기"
@@ -641,21 +733,38 @@
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="3dp"
+                    android:layout_marginStart="4dp"
                     android:layout_weight="1"
                     android:paddingHorizontal="6dp"
                     android:text="아이콘 던지기"
                     android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnPreviewBubble"
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:paddingHorizontal="6dp"
                     android:text="말풍선"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPreviewWallClimb"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:layout_weight="1"
+                    android:paddingHorizontal="6dp"
+                    android:text="벽타기 미리보기"
                     android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
