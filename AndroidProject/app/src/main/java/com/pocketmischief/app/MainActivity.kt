@@ -28,19 +28,13 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.pocketmischief.app.character.AnimationPlayer
+import com.pocketmischief.app.character.Layer2EffectType
 import com.pocketmischief.app.detection.AppUsageDetector
 import com.pocketmischief.app.detection.InstalledAppInfo
 import com.pocketmischief.app.service.PetOverlayService
 import com.pocketmischief.app.settings.MischiefIntensity
 import com.pocketmischief.app.settings.PetSettings
 
-/**
- * Settings-first MainActivity:
- * - Service ON/OFF & permission status cards (Overlay [Required], Usage Stats [Optional], Notification [Optional])
- * - Character selector with preview bitmaps
- * - Target app picker (<queries>, pet stays hidden if none selected) + basic fallback toggle
- * - Mischief intensity (순함/보통/심함) & additional toggles
- */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var settings: PetSettings
@@ -241,12 +235,24 @@ class MainActivity : AppCompatActivity() {
             notifyServiceSettingsUpdated()
         }
 
-        val pendingPreviewClick = View.OnClickListener {
-            Toast.makeText(this, "2-레이어 이펙트 미리보기는 v0.4.0에서 활성화됩니다.", Toast.LENGTH_SHORT).show()
+        btnPreviewBite.setOnClickListener { triggerPreviewEffect(Layer2EffectType.BITE_OPEN) }
+        btnPreviewThrow.setOnClickListener { triggerPreviewEffect(Layer2EffectType.THROW_ICON) }
+        btnPreviewBubble.setOnClickListener { triggerPreviewEffect(Layer2EffectType.PEEK_BUBBLE) }
+    }
+
+    private fun triggerPreviewEffect(effectType: Layer2EffectType) {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "미리보기를 위해 오버레이 권한을 먼저 허용해 주세요.", Toast.LENGTH_SHORT).show()
+            openOverlayPermissionSettings()
+            return
         }
-        btnPreviewBite.setOnClickListener(pendingPreviewClick)
-        btnPreviewThrow.setOnClickListener(pendingPreviewClick)
-        btnPreviewBubble.setOnClickListener(pendingPreviewClick)
+        settings.serviceEnabled = true
+        val intent = Intent(this, PetOverlayService::class.java).apply {
+            action = PetOverlayService.ACTION_PREVIEW_EFFECT
+            putExtra(PetOverlayService.EXTRA_EFFECT_TYPE, effectType.name)
+        }
+        ContextCompat.startForegroundService(this, intent)
+        syncUiFromSettings()
     }
 
     private fun syncUiFromSettings() {
@@ -357,9 +363,7 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) = Unit
         })
 
-        btnSelectAll.setOnClickListener {
-            adapter.selectAllVisible()
-        }
+        btnSelectAll.setOnClickListener { adapter.selectAllVisible() }
         btnClearAll.setOnClickListener {
             selected.clear()
             adapter.notifyDataSetChanged()

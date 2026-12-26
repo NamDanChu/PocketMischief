@@ -22,17 +22,18 @@ import com.pocketmischief.app.MainActivity
 import com.pocketmischief.app.R
 import com.pocketmischief.app.character.AnimationPlayer
 import com.pocketmischief.app.character.CharacterController
+import com.pocketmischief.app.character.Layer2EffectType
 import com.pocketmischief.app.detection.AppUsageDetector
 import com.pocketmischief.app.overlay.OverlayManager
 import com.pocketmischief.app.overlay.PetOverlayView
 import com.pocketmischief.app.settings.PetSettings
 
 /**
- * v0.3.0 Foreground Service adding:
- * - Optional PACKAGE_USAGE_STATS polling via AppUsageDetector (with last-package caching)
- * - Strict target-app gating (if Usage permission granted and allowedAppPackages is empty, pet stays hidden)
- * - Basic-mode fallback when Usage permission is NOT granted
- * - Live ACTION_SETTINGS_UPDATED reload
+ * v0.4.0 Complete 2-Layer Overlay Foreground Service:
+ * - Android 14/15+ specialUse Foreground Service + Pause/Resume & Stop notification actions
+ * - Layer-1 PetOverlayView + Layer-2 temporary fullscreen EffectOverlayView
+ * - Bottom-up Bite-Open effect triggered when entering a selected target app (and via preview)
+ * - ACTION_SCREEN_OFF/ON battery optimization & Galaxy Z Fold cover display adaptation
  */
 class PetOverlayService : Service() {
 
@@ -50,12 +51,14 @@ class PetOverlayService : Service() {
     private var hiddenByFoldCover = false
     private var visibleForCurrentApp = false
     private var loadedCharacterId: String = ""
+    private var lastTriggeredAllowedPackage: String? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenOn = false
+                    overlayManager.removeLayer2Effect()
                     stopLoops()
                 }
                 Intent.ACTION_SCREEN_ON -> {
@@ -126,7 +129,11 @@ class PetOverlayService : Service() {
                 petView?.invalidate()
             },
             onMoveDelta = { dx, dy -> overlayManager.movePetBy(dx, dy) },
-            onTriggerLayer2Effect = { /* wired in v0.4.0 */ }
+            onTriggerLayer2Effect = { effect ->
+                if (!isPaused && isScreenOn && !hiddenByFoldCover) {
+                    overlayManager.showLayer2Effect(effect, player.getAnimationFrames("bite"))
+                }
+            }
         )
         applyControllerSettings()
 
@@ -166,6 +173,7 @@ class PetOverlayService : Service() {
         when (intent?.action) {
             ACTION_TOGGLE_PAUSE -> {
                 isPaused = !isPaused
+                if (isPaused) overlayManager.removeLayer2Effect()
                 updateNotification()
                 applyVisibilityAndLoops()
             }
@@ -175,6 +183,13 @@ class PetOverlayService : Service() {
             }
             ACTION_SETTINGS_UPDATED -> {
                 reloadSettings()
+            }
+            ACTION_PREVIEW_EFFECT -> {
+                val typeName = intent.getStringExtra(EXTRA_EFFECT_TYPE)
+                val effectType = runCatching {
+                    Layer2EffectType.valueOf(typeName ?: Layer2EffectType.BITE_OPEN.name)
+                }.getOrDefault(Layer2EffectType.BITE_OPEN)
+                overlayManager.showLayer2Effect(effectType, player.getAnimationFrames("bite"))
             }
         }
         return START_STICKY
@@ -215,16 +230,30 @@ class PetOverlayService : Service() {
 
     private fun evaluateAppVisibility() {
         val hasUsagePerm = usageDetector.hasUsageStatsPermission()
-        visibleForCurrentApp = if (hasUsagePerm) {
+        if (hasUsagePerm) {
             val allowed = settings.allowedAppPackages
             if (allowed.isEmpty()) {
-                false
+                visibleForCurrentApp = false
+                lastTriggeredAllowedPackage = null
             } else {
                 val fg = usageDetector.getCurrentForegroundPackage()
-                fg != null && fg != packageName && allowed.contains(fg)
+                val isAllowed = fg != null && fg != packageName && allowed.contains(fg)
+                visibleForCurrentApp = isAllowed
+                if (isAllowed && fg != lastTriggeredAllowedPackage) {
+                    lastTriggeredAllowedPackage = fg
+                    if (settings.biteOpenEffectEnabled && !isPaused && isScreenOn && !hiddenByFoldCover) {
+                        overlayManager.showLayer2Effect(
+                            Layer2EffectType.BITE_OPEN,
+                            player.getAnimationFrames("bite")
+                        )
+                    }
+                } else if (!isAllowed) {
+                    lastTriggeredAllowedPackage = null
+                }
             }
         } else {
-            settings.allowWithoutUsagePermission
+            visibleForCurrentApp = settings.allowWithoutUsagePermission
+            lastTriggeredAllowedPackage = null
         }
         applyVisibilityAndLoops()
     }
@@ -321,5 +350,7 @@ class PetOverlayService : Service() {
         const val ACTION_TOGGLE_PAUSE = "com.pocketmischief.app.ACTION_TOGGLE_PAUSE"
         const val ACTION_STOP = "com.pocketmischief.app.ACTION_STOP"
         const val ACTION_SETTINGS_UPDATED = "com.pocketmischief.app.ACTION_SETTINGS_UPDATED"
+        const val ACTION_PREVIEW_EFFECT = "com.pocketmischief.app.ACTION_PREVIEW_EFFECT"
+        const val EXTRA_EFFECT_TYPE = "extra_effect_type"
     }
 }

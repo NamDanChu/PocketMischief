@@ -1,6 +1,7 @@
 package com.pocketmischief.app.overlay
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
@@ -9,15 +10,19 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import com.pocketmischief.app.character.Layer2EffectType
 
 /**
- * Manages Layer-1 pet overlay bounds via WindowMetrics, handles rotation & Galaxy Z Fold
- * inner/cover display transitions, and clamps pet coordinates safely inside visible bounds.
+ * Manages the 2-layer overlay architecture:
+ * - Layer 1: Small 96dp x 96dp PetOverlayView (touchable for drag & tap, clamped via WindowMetrics)
+ * - Layer 2: Temporary fullscreen transparent EffectOverlayView (FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE)
+ *   added ONLY during out-of-bounds effects (Bite-Open, Throw Icon, Peek Bubble) and removed immediately after.
  */
 class OverlayManager(private val context: Context) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var petView: PetOverlayView? = null
     private var petParams: WindowManager.LayoutParams? = null
+    private var effectView: EffectOverlayView? = null
 
     private var maxObservedWidthDp: Int = 0
     private var isFoldableDeviceDetected: Boolean = false
@@ -47,10 +52,6 @@ class OverlayManager(private val context: Context) {
         }
     }
 
-    /**
-     * Detects whether the active display is a narrow Fold cover display.
-     * Tracks widest observed width so unfolding -> folding on Galaxy Z Fold is detected accurately.
-     */
     fun isNarrowFoldCoverDisplay(): Boolean {
         val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
         val bounds = getSafeBounds()
@@ -89,6 +90,7 @@ class OverlayManager(private val context: Context) {
     }
 
     fun detachPet() {
+        removeLayer2Effect()
         petView?.let { v ->
             runCatching { windowManager.removeView(v) }
         }
@@ -136,7 +138,37 @@ class OverlayManager(private val context: Context) {
     }
 
     fun getPetCenter(): Point {
-        val p = petParams ?: return Point(200, 400)
+        val p = petParams ?: return Point(240, 480)
         return Point(p.x + p.width / 2, p.y + p.height / 2)
+    }
+
+    fun showLayer2Effect(type: Layer2EffectType, biteFrames: List<Bitmap>) {
+        removeLayer2Effect()
+        val origin = getPetCenter()
+        val view = EffectOverlayView(
+            context = context,
+            effectType = type,
+            originPoint = origin,
+            biteFrames = biteFrames,
+            onFinished = { removeLayer2Effect() }
+        )
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        effectView = view
+        runCatching { windowManager.addView(view, params) }
+    }
+
+    fun removeLayer2Effect() {
+        effectView?.let { ev ->
+            runCatching { windowManager.removeView(ev) }
+        }
+        effectView = null
     }
 }
