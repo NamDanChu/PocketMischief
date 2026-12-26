@@ -5,7 +5,7 @@ import kotlin.random.Random
 
 enum class PetState {
     IDLE, WALK, JUMP, LOAF, SLEEP, ANGRY, DRAGGED, PEEK,
-    APPROACH_WALL, CLIMB_WALL, TOP_BAR_WALK, TOP_BAR_LOAF
+    APPROACH_WALL, CLIMB_WALL, TOP_BAR_WALK, TOP_BAR_LOAF, SHAKEN
 }
 
 enum class Layer2EffectType {
@@ -17,6 +17,7 @@ class CharacterController(
     private val onMoveDelta: (dxPx: Int, dyPx: Int) -> Boolean,
     private val getPetTopY: () -> Int,
     private val getTargetTopBarPetY: () -> Int,
+    private val onJumpImpulse: () -> Unit,
     private val onTriggerLayer2Effect: (Layer2EffectType) -> Unit
 ) {
     var state: PetState = PetState.IDLE
@@ -27,12 +28,16 @@ class CharacterController(
     var peekBubbleEnabled: Boolean = true
     var loafEnabled: Boolean = true
     var wallClimbEnabled: Boolean = true
+    var gravityPhysicsEnabled: Boolean = true
 
     private var stateRemainingMs: Long = 2500L
     private var walkDirX: Int = 1
     private var walkDirY: Int = 0
     private var climbWallLeft: Boolean = false
     private var mischiefCooldownMs: Long = 7000L
+
+    fun isGravitySuspended(): Boolean =
+        state == PetState.DRAGGED || state == PetState.CLIMB_WALL
 
     fun onTick(deltaMs: Long) {
         if (state == PetState.DRAGGED) return
@@ -48,7 +53,8 @@ class CharacterController(
 
         when (state) {
             PetState.WALK -> {
-                val hitEdge = onMoveDelta(walkDirX * baseSpeed, walkDirY * (baseSpeed / 3))
+                val dy = if (gravityPhysicsEnabled) 0 else walkDirY * (baseSpeed / 3)
+                val hitEdge = onMoveDelta(walkDirX * baseSpeed, dy)
                 if (hitEdge) {
                     walkDirX = -walkDirX
                     onStateChanged(PetState.WALK, "walk", walkDirX < 0, 0f)
@@ -58,7 +64,6 @@ class CharacterController(
                 val dir = if (climbWallLeft) -1 else 1
                 val hitEdge = onMoveDelta(dir * (baseSpeed + 4), 0)
                 if (hitEdge) {
-                    // Reached the wall! Tilt 90 deg and climb up!
                     val tilt = if (climbWallLeft) 90f else -90f
                     transitionTo(PetState.CLIMB_WALL, "walk", !climbWallLeft, tilt, 6500L)
                     return
@@ -68,7 +73,6 @@ class CharacterController(
                 val targetY = getTargetTopBarPetY()
                 val curY = getPetTopY()
                 if (curY <= targetY + 4) {
-                    // Hop onto the app's top bar and walk across it!
                     walkDirX = if (climbWallLeft) 1 else -1
                     transitionTo(PetState.TOP_BAR_WALK, "walk", walkDirX < 0, 0f, Random.nextLong(3200L, 5500L))
                     return
@@ -78,9 +82,11 @@ class CharacterController(
                 }
             }
             PetState.TOP_BAR_WALK -> {
-                // Keep paws aligned with the detected app top bar while walking horizontally
-                val targetY = getTargetTopBarPetY()
-                val dy = (targetY - getPetTopY()).coerceIn(-6, 6)
+                val dy = if (gravityPhysicsEnabled) {
+                    0
+                } else {
+                    (getTargetTopBarPetY() - getPetTopY()).coerceIn(-6, 6)
+                }
                 val hitEdge = onMoveDelta(walkDirX * baseSpeed, dy)
                 if (hitEdge) {
                     walkDirX = -walkDirX
@@ -104,6 +110,18 @@ class CharacterController(
         transitionTo(PetState.APPROACH_WALL, "walk", climbWallLeft, 0f, 5000L)
     }
 
+    fun onShakenAirborne() {
+        if (state == PetState.DRAGGED) return
+        val anim = if (Random.nextBoolean()) "dragged" else "angry"
+        transitionTo(PetState.SHAKEN, anim, false, 0f, 1800L)
+    }
+
+    fun onLandedFromShake() {
+        if (state == PetState.SHAKEN) {
+            transitionTo(PetState.ANGRY, "angry", false, 0f, 1100L)
+        }
+    }
+
     fun onAnimationFinished() {
         if (state == PetState.JUMP) {
             transitionTo(PetState.IDLE, "idle", false, 0f, 1800L)
@@ -124,6 +142,7 @@ class CharacterController(
             transitionTo(PetState.ANGRY, "angry", false, 0f, 1600L)
         } else {
             transitionTo(PetState.JUMP, "jump", false, 0f, 900L)
+            if (gravityPhysicsEnabled) onJumpImpulse()
         }
     }
 
@@ -158,7 +177,7 @@ class CharacterController(
 
         val r = Random.nextFloat()
         when {
-            r < 0.22f && wallClimbEnabled -> {
+            r < 0.20f && wallClimbEnabled -> {
                 triggerWallClimb()
             }
             r < 0.50f -> {
@@ -171,12 +190,13 @@ class CharacterController(
                 val dur = Random.nextLong(3500L, 6200L)
                 transitionTo(PetState.LOAF, "loaf", false, 0f, dur)
             }
-            r < 0.78f -> {
+            r < 0.77f -> {
                 val dur = Random.nextLong(3800L, 6500L)
                 transitionTo(PetState.SLEEP, "sleep", false, 0f, dur)
             }
-            r < 0.89f -> {
+            r < 0.90f -> {
                 transitionTo(PetState.JUMP, "jump", false, 0f, 900L)
+                if (gravityPhysicsEnabled) onJumpImpulse()
             }
             else -> {
                 val dur = Random.nextLong(1800L, 3500L)

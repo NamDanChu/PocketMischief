@@ -59,6 +59,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toggleIntensity: MaterialButtonToggleGroup
     private lateinit var switchBiteOpen: MaterialSwitch
     private lateinit var switchFoldCover: MaterialSwitch
+    private lateinit var switchGravityPhysics: MaterialSwitch
+    private lateinit var switchAppPlatforms: MaterialSwitch
     private lateinit var switchWallClimb: MaterialSwitch
     private lateinit var switchThrowIcon: MaterialSwitch
     private lateinit var switchPeekBubble: MaterialSwitch
@@ -114,6 +116,8 @@ class MainActivity : AppCompatActivity() {
         toggleIntensity = findViewById(R.id.toggleIntensity)
         switchBiteOpen = findViewById(R.id.switchBiteOpen)
         switchFoldCover = findViewById(R.id.switchFoldCover)
+        switchGravityPhysics = findViewById(R.id.switchGravityPhysics)
+        switchAppPlatforms = findViewById(R.id.switchAppPlatforms)
         switchWallClimb = findViewById(R.id.switchWallClimb)
         switchThrowIcon = findViewById(R.id.switchThrowIcon)
         switchPeekBubble = findViewById(R.id.switchPeekBubble)
@@ -233,6 +237,18 @@ class MainActivity : AppCompatActivity() {
             notifyServiceSettingsUpdated()
         }
 
+        switchGravityPhysics.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitchCallbacks) return@setOnCheckedChangeListener
+            settings.gravityPhysicsEnabled = isChecked
+            notifyServiceSettingsUpdated()
+        }
+
+        switchAppPlatforms.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitchCallbacks) return@setOnCheckedChangeListener
+            settings.appPlatformLandingEnabled = isChecked
+            notifyServiceSettingsUpdated()
+        }
+
         switchWallClimb.setOnCheckedChangeListener { _, isChecked ->
             if (suppressSwitchCallbacks) return@setOnCheckedChangeListener
             settings.wallClimbEnabled = isChecked
@@ -298,6 +314,8 @@ class MainActivity : AppCompatActivity() {
         switchAlwaysShow.isChecked = settings.alwaysShowMode
         switchBiteOpen.isChecked = settings.biteOpenEffectEnabled
         switchFoldCover.isChecked = settings.showOnFoldCoverScreen
+        switchGravityPhysics.isChecked = settings.gravityPhysicsEnabled
+        switchAppPlatforms.isChecked = settings.appPlatformLandingEnabled
         switchWallClimb.isChecked = settings.wallClimbEnabled
         switchThrowIcon.isChecked = settings.throwIconEnabled
         switchPeekBubble.isChecked = settings.peekBubbleEnabled

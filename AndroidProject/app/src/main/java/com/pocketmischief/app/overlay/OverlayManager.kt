@@ -152,7 +152,19 @@ class OverlayManager(private val context: Context) {
         runCatching { windowManager.updateViewLayout(v, p) }
     }
 
+    fun getPetLeftX(): Int = petParams?.x ?: getSafeBounds().left
+
     fun getPetTopY(): Int = petParams?.y ?: getSafeBounds().top
+
+    fun setPetPosition(x: Int, y: Int) {
+        val v = petView ?: return
+        val p = petParams ?: return
+        if (p.x != x || p.y != y) {
+            p.x = x
+            p.y = y
+            runCatching { windowManager.updateViewLayout(v, p) }
+        }
+    }
 
     fun getPetCenter(): Point {
         val p = petParams ?: return Point(240, 480)

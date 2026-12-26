@@ -15,12 +15,20 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Point
 import android.graphics.drawable.Drawable
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.Display
+import android.view.Surface
+import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.pocketmischief.app.MainActivity
 import com.pocketmischief.app.R
@@ -31,27 +39,39 @@ import com.pocketmischief.app.character.Layer2EffectType
 import com.pocketmischief.app.detection.AppUsageDetector
 import com.pocketmischief.app.overlay.OverlayManager
 import com.pocketmischief.app.overlay.PetOverlayView
+import com.pocketmischief.app.physics.PetPhysicsEngine
 import com.pocketmischief.app.settings.PetSettings
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * v1.1.0 Foreground Service:
- * 1) Decoupled alwaysShowMode (shows on Home + Pocket Mischief + all apps even when UsageStats is granted)
- * 2) Galaxy Z Flip secondary cover display (Flex Window) + Z Fold narrow cover display support
- * 3) Real app icon recognition, throw, 6s temporary click-block, and return animation via AccessibilityService
- * 4) YouTube Music-style clean shutdown when swiped away from Recent Apps (stopWithTask + START_NOT_STICKY + onTaskRemoved)
- * 5) Wall-climbing & riding on the detected active app top toolbar/edge
+ * v1.2.0 Foreground Service:
+ * - Real 2D Gravity, Tilt & Shake Physics Engine (Sensor.TYPE_GRAVITY + TYPE_LINEAR_ACCELERATION / ACCELEROMETER)
+ * - One-way platform collision on organized app icon rows, widgets, folders, and in-app UI cards
+ * - Battery-safe sensor lifecycle (registered ONLY while visible, unpaused, and screen ON)
+ * - All v1.1.0 features preserved (Always-Show, Z Flip Flex Window, Real Icon Throw + 6s Blocker, stopWithTask, Wall-Climb)
  */
-class PetOverlayService : Service() {
+class PetOverlayService : Service(), SensorEventListener {
 
     private lateinit var settings: PetSettings
     private lateinit var player: AnimationPlayer
     private lateinit var overlayManager: OverlayManager
     private lateinit var controller: CharacterController
     private lateinit var usageDetector: AppUsageDetector
-    private var displayManager: DisplayManager? = null
-    private var petView: PetOverlayView? = null
+    private lateinit var physicsEngine: PetPhysicsEngine
 
+    private var displayManager: DisplayManager? = null
+    private var sensorManager: SensorManager? = null
+    private var gravitySensor: Sensor? = null
+    private var linearAccelSensor: Sensor? = null
+    private var fallbackAccelSensor: Sensor? = null
+    private var sensorsRegistered = false
+
+    private val filteredGravity = floatArrayOf(0f, 9.81f, 0f)
+    private var lastShakeTimeMs = 0L
+    private var lastPhysicsTimeMs = 0L
+
+    private var petView: PetOverlayView? = null
     private val handler = Handler(Looper.getMainLooper())
     private var isPaused = false
     private var isScreenOn = true
@@ -67,8 +87,8 @@ class PetOverlayService : Service() {
                     isScreenOn = false
                     overlayManager.removeLayer2Effect()
                     overlayManager.removeIconBlocker()
+                    unregisterSensors()
                     stopLoops()
-                    // Z Flip closed -> main screen turns off while secondary cover display turns on
                     syncCoverDisplay()
                     startLoopsIfNeeded()
                 }
@@ -103,6 +123,42 @@ class PetOverlayService : Service() {
         }
     }
 
+    private val physicsRunnable = object : Runnable {
+        override fun run() {
+            if (!shouldRunPhysicsLoop()) return
+            val now = SystemClock.uptimeMillis()
+            val dtSec = if (lastPhysicsTimeMs == 0L) 0.033f else ((now - lastPhysicsTimeMs) / 1000f)
+            lastPhysicsTimeMs = now
+
+            if (!controller.isGravitySuspended()) {
+                val bounds = overlayManager.getSafeBounds()
+                val size = overlayManager.petSizePx
+                val platforms = if (settings.appPlatformLandingEnabled) {
+                    PetAccessibilityService.getDetectedPlatforms()
+                } else {
+                    emptyList()
+                }
+                val result = physicsEngine.step(
+                    dtSec = dtSec,
+                    curX = overlayManager.getPetLeftX(),
+                    curY = overlayManager.getPetTopY(),
+                    petW = size,
+                    petH = size,
+                    safeBounds = bounds,
+                    platforms = platforms,
+                    usePlatforms = settings.appPlatformLandingEnabled
+                )
+                overlayManager.setPetPosition(result.newX, result.newY)
+                if (result.justLanded) {
+                    controller.onLandedFromShake()
+                }
+            } else {
+                physicsEngine.resetVelocity()
+            }
+            handler.postDelayed(this, PHYSICS_STEP_MS)
+        }
+    }
+
     private val usagePollRunnable = object : Runnable {
         override fun run() {
             if (!isScreenOn || isPaused) return
@@ -117,6 +173,14 @@ class PetOverlayService : Service() {
         player = AnimationPlayer(this)
         overlayManager = OverlayManager(this)
         usageDetector = AppUsageDetector(this)
+        physicsEngine = PetPhysicsEngine(resources.displayMetrics.density.coerceAtLeast(1f))
+
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        gravitySensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+        linearAccelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+        if (gravitySensor == null || linearAccelSensor == null) {
+            fallbackAccelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        }
 
         createNotificationChannel()
         val notification = buildNotification()
@@ -145,6 +209,7 @@ class PetOverlayService : Service() {
             onMoveDelta = { dx, dy -> overlayManager.movePetBy(dx, dy) },
             getPetTopY = { overlayManager.getPetTopY() },
             getTargetTopBarPetY = { computeTopBarPetY() },
+            onJumpImpulse = { physicsEngine.applyJumpImpulse() },
             onTriggerLayer2Effect = { effect ->
                 if (!isPaused && isScreenOn && !hiddenByFoldCover) {
                     if (effect == Layer2EffectType.THROW_ICON) {
@@ -160,9 +225,15 @@ class PetOverlayService : Service() {
         val view = PetOverlayView(
             context = this,
             player = player,
-            onDragStart = { controller.onDragStart() },
+            onDragStart = {
+                physicsEngine.resetVelocity()
+                controller.onDragStart()
+            },
             onDragMove = { dx, dy -> overlayManager.movePetBy(dx, dy) },
-            onDragEnd = { controller.onDragEnd() },
+            onDragEnd = {
+                physicsEngine.onDragReleased()
+                controller.onDragEnd()
+            },
             onTap = { controller.onTap() }
         )
         petView = view
@@ -197,6 +268,7 @@ class PetOverlayService : Service() {
                     overlayManager.removeLayer2Effect()
                     overlayManager.removeIconBlocker()
                     overlayManager.detachCoverPet()
+                    unregisterSensors()
                 } else {
                     syncCoverDisplay()
                 }
@@ -230,19 +302,16 @@ class PetOverlayService : Service() {
                 controller.triggerWallClimb()
             }
         }
-        // START_NOT_STICKY so Android does not resurrect the service after task removal
         return START_NOT_STICKY
     }
 
-    /**
-     * YouTube Music-style clean shutdown when user swipes the app away from Recent Apps.
-     */
     override fun onTaskRemoved(rootIntent: Intent?) {
         shutdownCompletely()
         super.onTaskRemoved(rootIntent)
     }
 
     private fun shutdownCompletely() {
+        unregisterSensors()
         stopLoops()
         overlayManager.detachPet()
         settings.serviceEnabled = false
@@ -251,6 +320,7 @@ class PetOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterSensors()
         stopLoops()
         runCatching { unregisterReceiver(screenReceiver) }
         displayManager?.unregisterDisplayListener(displayListener)
@@ -261,6 +331,83 @@ class PetOverlayService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    // --- SensorEventListener (Gravity, Tilt & Shake) ---
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event == null || !settings.gravityPhysicsEnabled) return
+        val rot = getCurrentDisplayRotation()
+        when (event.sensor.type) {
+            Sensor.TYPE_GRAVITY -> {
+                physicsEngine.updateSensorGravity(event.values[0], event.values[1], rot)
+            }
+            Sensor.TYPE_LINEAR_ACCELERATION -> {
+                checkShake(event.values[0], event.values[1], event.values[2])
+            }
+            Sensor.TYPE_ACCELEROMETER -> {
+                val alpha = 0.8f
+                filteredGravity[0] = alpha * filteredGravity[0] + (1f - alpha) * event.values[0]
+                filteredGravity[1] = alpha * filteredGravity[1] + (1f - alpha) * event.values[1]
+                filteredGravity[2] = alpha * filteredGravity[2] + (1f - alpha) * event.values[2]
+                if (gravitySensor == null) {
+                    physicsEngine.updateSensorGravity(filteredGravity[0], filteredGravity[1], rot)
+                }
+                if (linearAccelSensor == null) {
+                    val linX = event.values[0] - filteredGravity[0]
+                    val linY = event.values[1] - filteredGravity[1]
+                    val linZ = event.values[2] - filteredGravity[2]
+                    checkShake(linX, linY, linZ)
+                }
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private fun checkShake(ax: Float, ay: Float, az: Float) {
+        val mag = sqrt(ax * ax + ay * ay + az * az)
+        if (mag > SHAKE_THRESHOLD_MS2) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastShakeTimeMs > SHAKE_COOLDOWN_MS) {
+                lastShakeTimeMs = now
+                physicsEngine.applyShakeImpulse(ax, ay)
+                controller.onShakenAirborne()
+            }
+        }
+    }
+
+    private fun getCurrentDisplayRotation(): Int {
+        return runCatching {
+            val defaultDisplay = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+            if (defaultDisplay != null) {
+                defaultDisplay.rotation
+            } else {
+                val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                @Suppress("DEPRECATION")
+                wm.defaultDisplay.rotation
+            }
+        }.getOrDefault(Surface.ROTATION_0)
+    }
+
+    private fun syncSensors() {
+        val needSensors = shouldRunPhysicsLoop()
+        if (needSensors && !sensorsRegistered) {
+            val sm = sensorManager ?: return
+            gravitySensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+            linearAccelSensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+            fallbackAccelSensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+            sensorsRegistered = true
+        } else if (!needSensors && sensorsRegistered) {
+            unregisterSensors()
+        }
+    }
+
+    private fun unregisterSensors() {
+        if (sensorsRegistered) {
+            sensorManager?.unregisterListener(this)
+            sensorsRegistered = false
+        }
+    }
 
     private fun reloadSettings() {
         val newChar = settings.selectedCharacterId
@@ -283,21 +430,15 @@ class PetOverlayService : Service() {
         controller.peekBubbleEnabled = settings.peekBubbleEnabled
         controller.loafEnabled = settings.loafEnabled
         controller.wallClimbEnabled = settings.wallClimbEnabled
+        controller.gravityPhysicsEnabled = settings.gravityPhysicsEnabled
     }
 
-    /**
-     * Fixed visibility evaluation:
-     * - alwaysShowMode == true -> ALWAYS visible on every screen (Home, Pocket Mischief, all apps)
-     * - alwaysShowMode == false -> visible ONLY when PACKAGE_USAGE_STATS is granted AND
-     *   allowedAppPackages contains the current foreground package.
-     */
     private fun evaluateAppVisibility() {
         val hasUsagePerm = usageDetector.hasUsageStatsPermission()
         val fg = if (hasUsagePerm) usageDetector.getCurrentForegroundPackage() else null
 
         if (settings.alwaysShowMode) {
             visibleForCurrentApp = true
-            // Still trigger Bite-Open when entering a selected target app if UsageStats is granted
             if (hasUsagePerm && fg != null && fg != packageName && settings.allowedAppPackages.contains(fg)) {
                 if (fg != lastTriggeredAllowedPackage) {
                     lastTriggeredAllowedPackage = fg
@@ -335,10 +476,6 @@ class PetOverlayService : Service() {
         applyVisibilityAndLoops()
     }
 
-    /**
-     * Computes the Y coordinate for the pet's top-left corner so its paws ride right on top
-     * of the active app's detected top toolbar/header bar (or status bar bottom as fallback).
-     */
     private fun computeTopBarPetY(): Int {
         val bounds = overlayManager.getSafeBounds()
         val petH = overlayManager.petSizePx
@@ -348,11 +485,6 @@ class PetOverlayService : Service() {
         return (ledgeY - petH + feetOverlap).coerceIn(bounds.top, (bounds.bottom - petH).coerceAtLeast(bounds.top))
     }
 
-    /**
-     * Recognizes a real visible app icon on screen via PetAccessibilityService,
-     * moves the cat near it, throws the real icon bitmap, blocks clicks on that exact spot
-     * for 6 seconds, and animates the icon flying back when the timer expires.
-     */
     private fun triggerRealIconThrow() {
         val icons = PetAccessibilityService.getDetectedIcons()
         if (icons.isNotEmpty()) {
@@ -385,7 +517,6 @@ class PetOverlayService : Service() {
                 iconLabel = target.label
             )
         } else {
-            // Fallback when AccessibilityService is off or no home-screen icon is visible
             overlayManager.showLayer2Effect(
                 type = Layer2EffectType.THROW_ICON,
                 biteFrames = emptyList()
@@ -427,6 +558,9 @@ class PetOverlayService : Service() {
     private fun shouldRunAnimLoop(): Boolean =
         !isPaused && ((isScreenOn && shouldShowPet()) || overlayManager.hasActiveCoverOverlay())
 
+    private fun shouldRunPhysicsLoop(): Boolean =
+        !isPaused && isScreenOn && shouldShowPet() && settings.gravityPhysicsEnabled
+
     private fun applyVisibilityAndLoops() {
         overlayManager.setPetVisible(shouldShowPet())
         startLoopsIfNeeded()
@@ -434,10 +568,16 @@ class PetOverlayService : Service() {
 
     private fun startLoopsIfNeeded() {
         handler.removeCallbacks(frameRunnable)
+        handler.removeCallbacks(physicsRunnable)
         handler.removeCallbacks(usagePollRunnable)
+        syncSensors()
         if (isPaused) return
         if (shouldRunAnimLoop()) {
             handler.post(frameRunnable)
+        }
+        if (shouldRunPhysicsLoop()) {
+            lastPhysicsTimeMs = SystemClock.uptimeMillis()
+            handler.post(physicsRunnable)
         }
         if (isScreenOn) {
             handler.postDelayed(usagePollRunnable, USAGE_POLL_INTERVAL_MS)
@@ -446,6 +586,7 @@ class PetOverlayService : Service() {
 
     private fun stopLoops() {
         handler.removeCallbacks(frameRunnable)
+        handler.removeCallbacks(physicsRunnable)
         handler.removeCallbacks(usagePollRunnable)
     }
 
@@ -505,7 +646,10 @@ class PetOverlayService : Service() {
         private const val CHANNEL_ID = "pocket_mischief_overlay"
         private const val NOTIF_ID = 1001
         private const val USAGE_POLL_INTERVAL_MS = 1000L
+        private const val PHYSICS_STEP_MS = 33L
         private const val ICON_BLOCK_DURATION_MS = 6000L
+        private const val SHAKE_THRESHOLD_MS2 = 13.5f
+        private const val SHAKE_COOLDOWN_MS = 600L
         const val ACTION_TOGGLE_PAUSE = "com.pocketmischief.app.ACTION_TOGGLE_PAUSE"
         const val ACTION_STOP = "com.pocketmischief.app.ACTION_STOP"
         const val ACTION_SETTINGS_UPDATED = "com.pocketmischief.app.ACTION_SETTINGS_UPDATED"
