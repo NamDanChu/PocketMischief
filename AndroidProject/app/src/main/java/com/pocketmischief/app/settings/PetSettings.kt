@@ -22,13 +22,37 @@ class PetSettings(context: Context) {
         get() = prefs.getString(KEY_CHARACTER_ID, DEFAULT_CHARACTER) ?: DEFAULT_CHARACTER
         set(value) = prefs.edit().putString(KEY_CHARACTER_ID, value).apply()
 
-    var showOnFoldCoverScreen: Boolean
-        get() = prefs.getBoolean(KEY_FOLD_COVER, true)
-        set(value) = prefs.edit().putBoolean(KEY_FOLD_COVER, value).apply()
+    var allowedAppPackages: Set<String>
+        get() = prefs.getStringSet(KEY_ALLOWED_APPS, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet(KEY_ALLOWED_APPS, value.toSet()).apply()
 
     var mischiefIntensity: MischiefIntensity
         get() = MischiefIntensity.fromLevel(prefs.getInt(KEY_INTENSITY, MischiefIntensity.NORMAL.level))
         set(value) = prefs.edit().putInt(KEY_INTENSITY, value.level).apply()
+
+    var biteOpenEffectEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BITE_OPEN, true)
+        set(value) = prefs.edit().putBoolean(KEY_BITE_OPEN, value).apply()
+
+    var showOnFoldCoverScreen: Boolean
+        get() = prefs.getBoolean(KEY_FOLD_COVER, true)
+        set(value) = prefs.edit().putBoolean(KEY_FOLD_COVER, value).apply()
+
+    var throwIconEnabled: Boolean
+        get() = prefs.getBoolean(KEY_THROW_ICON, true)
+        set(value) = prefs.edit().putBoolean(KEY_THROW_ICON, value).apply()
+
+    var peekBubbleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PEEK_BUBBLE, true)
+        set(value) = prefs.edit().putBoolean(KEY_PEEK_BUBBLE, value).apply()
+
+    var loafEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LOAF, true)
+        set(value) = prefs.edit().putBoolean(KEY_LOAF, value).apply()
+
+    var allowWithoutUsagePermission: Boolean
+        get() = prefs.getBoolean(KEY_ALLOW_WITHOUT_USAGE, true)
+        set(value) = prefs.edit().putBoolean(KEY_ALLOW_WITHOUT_USAGE, value).apply()
 
     var serviceEnabled: Boolean
         get() = prefs.getBoolean(KEY_SERVICE_ENABLED, false)
@@ -37,8 +61,14 @@ class PetSettings(context: Context) {
     companion object {
         private const val PREFS_NAME = "pocket_mischief_prefs"
         private const val KEY_CHARACTER_ID = "character_id"
-        private const val KEY_FOLD_COVER = "show_on_fold_cover"
+        private const val KEY_ALLOWED_APPS = "allowed_apps"
         private const val KEY_INTENSITY = "mischief_intensity"
+        private const val KEY_BITE_OPEN = "bite_open_effect"
+        private const val KEY_FOLD_COVER = "show_on_fold_cover"
+        private const val KEY_THROW_ICON = "throw_icon_enabled"
+        private const val KEY_PEEK_BUBBLE = "peek_bubble_enabled"
+        private const val KEY_LOAF = "loaf_enabled"
+        private const val KEY_ALLOW_WITHOUT_USAGE = "allow_without_usage_perm"
         private const val KEY_SERVICE_ENABLED = "service_enabled"
         const val DEFAULT_CHARACTER = "cat_momo"
         val AVAILABLE_CHARACTERS = listOf("cat_momo", "cat_luna", "cat_coco")
