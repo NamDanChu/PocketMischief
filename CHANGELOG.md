@@ -4,6 +4,16 @@
 
 ---
 
+## v1.3.1 — Google Play 패키지명 `com.namdanchu.ihavecat` 적용
+### 변경 내용
+- `applicationId`를 Play Console에 등록된 **`com.namdanchu.ihavecat`**로 변경 (`versionCode = 6`, `versionName = "1.3.1"`).
+- 코드 `namespace`는 `com.pocketmischief.app`로 유지해 `R`/`BuildConfig` 참조를 깨지 않도록 함 (Android Gradle 표준 방식).
+- 자기 자신 패키지 판별은 이미 `packageName` / `context.packageName`을 사용하므로 새 applicationId에서도 홈 앱 목록 제외·자기 화면 판별이 그대로 동작.
+- 서명된 Play Release `.aab` 재빌드 및 `jarsigner -verify` 통과.
+
+---
+
+
 ## v1.3.0 — Google Play 배포용 `play` / `full` 플레이버 분리 & 서명된 Release `.aab`
 ### 변경 내용
 1. **Gradle Product Flavors 분리 (`play` vs `full`)**
