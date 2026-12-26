@@ -4,6 +4,20 @@
 
 ---
 
+## v1.3.2 — Google Play 타겟 API 36 대응
+### 변경 내용
+- Google Play Console 요구사항(타겟 API 수준 36 이상)에 맞춰 `compileSdk = 36`, `targetSdk = 36`으로 상향 (`versionCode = 7`, `versionName = "1.3.2"`).
+- `applicationId`는 Play Console에 등록된 `com.namdanchu.ihavecat`를 유지.
+- AGP 8.7.2는 compileSdk 35까지만 테스트되어 "newer Android Gradle plugin" 경고가 발생하므로, compileSdk 36을 공식 지원하는 **Android Gradle Plugin 8.10.1**로 올리고 Gradle 8.11.1로 빌드. `android.suppressUnsupportedCompileSdk`로 경고를 숨기지 않음.
+- Android SDK `platforms;android-36`, `build-tools;36.0.0` 설치 후 서명된 Play Release `.aab` 재빌드.
+- `play` 플레이버는 접근성 서비스와 `QUERY_ALL_PACKAGES`를 계속 포함하지 않음. `minSdk`는 26 유지.
+
+### 왜 이렇게 설계했는가? (Why)
+- Play는 신규 앱·업데이트가 최신 타겟 API를 쓰도록 요구합니다. 타겟만 올리고 컴파일 SDK를 그대로 두면 최신 API로 빌드되지 않으므로 둘 다 36으로 맞췄습니다.
+- 경고 억제보다 AGP를 올리는 편이, 이후 Play 요구사항이 다시 올라가도 빌드 도구가 해당 API를 정식으로 지원한다는 근거가 됩니다.
+
+---
+
 ## v1.3.1 — Google Play 패키지명 `com.namdanchu.ihavecat` 적용
 ### 변경 내용
 - `applicationId`를 Play Console에 등록된 **`com.namdanchu.ihavecat`**로 변경 (`versionCode = 6`, `versionName = "1.3.1"`).

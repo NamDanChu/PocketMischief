@@ -14,14 +14,14 @@ val keystoreProps = Properties().apply {
 
 android {
     namespace = "com.pocketmischief.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.namdanchu.ihavecat"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 6
-        versionName = "1.3.1"
+        targetSdk = 36
+        versionCode = 7
+        versionName = "1.3.2"
     }
 
     buildFeatures {
