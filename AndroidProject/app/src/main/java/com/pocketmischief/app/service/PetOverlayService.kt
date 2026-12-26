@@ -5,8 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -16,31 +21,65 @@ import androidx.core.app.NotificationCompat
 import com.pocketmischief.app.MainActivity
 import com.pocketmischief.app.R
 import com.pocketmischief.app.character.AnimationPlayer
+import com.pocketmischief.app.character.CharacterController
 import com.pocketmischief.app.overlay.OverlayManager
 import com.pocketmischief.app.overlay.PetOverlayView
 import com.pocketmischief.app.settings.PetSettings
 
 /**
- * v0.1.0 Android 14/15+ compliant Foreground Service (specialUse)
- * with persistent Pause/Resume & Stop notification controls.
+ * v0.2.0 Foreground Service adding:
+ * - Frame-timed Handler loop driven by animations.json fps
+ * - Smooth drag/tap + autonomous CharacterController
+ * - ACTION_SCREEN_OFF / ACTION_SCREEN_ON battery optimization
+ * - Galaxy Z Fold DisplayManager.DisplayListener + onConfigurationChanged cover screen adaptation
  */
 class PetOverlayService : Service() {
 
     private lateinit var settings: PetSettings
     private lateinit var player: AnimationPlayer
     private lateinit var overlayManager: OverlayManager
+    private lateinit var controller: CharacterController
+    private var displayManager: DisplayManager? = null
     private var petView: PetOverlayView? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var isPaused = false
+    private var isScreenOn = true
+    private var hiddenByFoldCover = false
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenOn = false
+                    stopLoop()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    isScreenOn = true
+                    refreshFoldDisplayState()
+                    if (shouldRunLoop()) startLoop()
+                }
+            }
+        }
+    }
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = refreshFoldDisplayState()
+        override fun onDisplayRemoved(displayId: Int) = refreshFoldDisplayState()
+        override fun onDisplayChanged(displayId: Int) = refreshFoldDisplayState()
+    }
 
     private val frameRunnable = object : Runnable {
         override fun run() {
-            if (!isPaused) {
-                player.advanceFrame()
-                petView?.invalidate()
-                handler.postDelayed(this, player.frameDelayMs())
+            if (!shouldRunLoop()) return
+            val delay = player.frameDelayMs()
+            controller.onTick(delay)
+            val finishedNonLoop = player.advanceFrame()
+            if (finishedNonLoop) {
+                controller.onAnimationFinished()
             }
+            petView?.invalidate()
+            handler.postDelayed(this, player.frameDelayMs())
         }
     }
 
@@ -64,11 +103,46 @@ class PetOverlayService : Service() {
         }
 
         player.loadCharacter(settings.selectedCharacterId)
-        val view = PetOverlayView(this, player)
+        controller = CharacterController(
+            onStateChanged = { _, animName, flipX ->
+                player.flipHorizontal = flipX
+                player.setAnimation(animName)
+                petView?.invalidate()
+            },
+            onMoveDelta = { dx, dy -> overlayManager.movePetBy(dx, dy) },
+            onTriggerLayer2Effect = { /* wired in v0.4.0 */ }
+        ).apply {
+            intensity = settings.mischiefIntensity
+        }
+
+        val view = PetOverlayView(
+            context = this,
+            player = player,
+            onDragStart = { controller.onDragStart() },
+            onDragMove = { dx, dy -> overlayManager.movePetBy(dx, dy) },
+            onDragEnd = { controller.onDragEnd() },
+            onTap = { controller.onTap() }
+        )
         petView = view
         overlayManager.attachPet(view)
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        registerReceiver(screenReceiver, filter)
+
+        displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        displayManager?.registerDisplayListener(displayListener, handler)
+
         settings.serviceEnabled = true
-        handler.post(frameRunnable)
+        refreshFoldDisplayState()
+        if (shouldRunLoop()) startLoop()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        refreshFoldDisplayState()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -76,14 +150,7 @@ class PetOverlayService : Service() {
             ACTION_TOGGLE_PAUSE -> {
                 isPaused = !isPaused
                 updateNotification()
-                if (isPaused) {
-                    handler.removeCallbacks(frameRunnable)
-                    petView?.visibility = android.view.View.GONE
-                } else {
-                    petView?.visibility = android.view.View.VISIBLE
-                    handler.removeCallbacks(frameRunnable)
-                    handler.post(frameRunnable)
-                }
+                applyVisibilityAndLoop()
             }
             ACTION_STOP -> {
                 settings.serviceEnabled = false
@@ -94,7 +161,9 @@ class PetOverlayService : Service() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
+        stopLoop()
+        runCatching { unregisterReceiver(screenReceiver) }
+        displayManager?.unregisterDisplayListener(displayListener)
         overlayManager.detachPet()
         player.releaseBitmaps()
         settings.serviceEnabled = false
@@ -102,6 +171,30 @@ class PetOverlayService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun refreshFoldDisplayState() {
+        overlayManager.onDisplayMetricsChanged()
+        val isCover = overlayManager.isNarrowFoldCoverDisplay()
+        hiddenByFoldCover = isCover && !settings.showOnFoldCoverScreen
+        applyVisibilityAndLoop()
+    }
+
+    private fun shouldRunLoop(): Boolean = !isPaused && isScreenOn && !hiddenByFoldCover
+
+    private fun applyVisibilityAndLoop() {
+        val visible = !isPaused && !hiddenByFoldCover
+        overlayManager.setPetVisible(visible)
+        if (shouldRunLoop()) startLoop() else stopLoop()
+    }
+
+    private fun startLoop() {
+        handler.removeCallbacks(frameRunnable)
+        handler.post(frameRunnable)
+    }
+
+    private fun stopLoop() {
+        handler.removeCallbacks(frameRunnable)
+    }
 
     private fun createNotificationChannel() {
         val manager = getSystemService(NotificationManager::class.java)
