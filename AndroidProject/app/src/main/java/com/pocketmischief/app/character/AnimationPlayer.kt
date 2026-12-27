@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.os.SystemClock
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 data class AnimationSpec(
     val name: String,
@@ -14,6 +15,7 @@ data class AnimationSpec(
     val fps: Int,
     val loop: Boolean,
     val frames: List<Bitmap>,
+    val renderScale: Float = 1.0f,
     val faceSeparated: Boolean = false,
     val faceAnchors: List<Pair<Int, Int>> = emptyList(),
     val defaultExpression: String = "normal"
@@ -71,6 +73,7 @@ class AnimationPlayer(private val context: Context) {
                 val frameCount = spec.getInt("frames")
                 val fps = spec.optInt("fps", 8).coerceAtLeast(1)
                 val loop = spec.optBoolean("loop", true)
+                val renderScale = spec.optDouble("renderScale", 1.0).toFloat().coerceIn(0.4f, 2.5f)
 
                 val sheet = context.assets.open("$basePath/$file").use { stream ->
                     BitmapFactory.decodeStream(stream)
@@ -107,6 +110,7 @@ class AnimationPlayer(private val context: Context) {
                     fps = fps,
                     loop = loop,
                     frames = sliced,
+                    renderScale = renderScale,
                     faceSeparated = spec.optBoolean("faceSeparated", false),
                     faceAnchors = anchors,
                     defaultExpression = spec.optString("defaultExpression", "normal")
@@ -181,6 +185,21 @@ class AnimationPlayer(private val context: Context) {
         return spec.frames[idx]
     }
 
+    fun currentRenderScale(): Float =
+        animations[currentAnimationName]?.renderScale ?: 1.0f
+
+    /**
+     * Computes the uniform physical pixel draw size (width, height) for the current animation
+     * given a base reference pet size in pixels (e.g. 96dp on main screen, smaller on Flip cover).
+     */
+    fun computeTargetDrawSize(basePetSizePx: Int): Pair<Int, Int> {
+        val bmp = currentFrameBitmap() ?: return basePetSizePx to basePetSizePx
+        val pixelScale = (basePetSizePx.toFloat() / REFERENCE_FRAME_PX) * currentRenderScale()
+        val dw = (bmp.width * pixelScale).roundToInt().coerceAtLeast(1)
+        val dh = (bmp.height * pixelScale).roundToInt().coerceAtLeast(1)
+        return dw to dh
+    }
+
     fun getAnimationFrames(name: String): List<Bitmap> =
         animations[name]?.frames ?: emptyList()
 
@@ -216,6 +235,8 @@ class AnimationPlayer(private val context: Context) {
     }
 
     companion object {
+        const val REFERENCE_FRAME_PX = 148f
+
         private fun compositePreviewFace(context: Context, characterId: String, body: Bitmap): Bitmap {
             return try {
                 val text = context.assets.open("characters/$characterId/animations.json")

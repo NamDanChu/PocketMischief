@@ -291,6 +291,19 @@
                 android:background="@color/pm_border" />
             </LinearLayout>
 
+            <!-- Live recognition status (current app + screen/icon recognition) -->
+            <TextView
+                android:id="@+id/tvDetectionLiveStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="4dp"
+                android:background="@drawable/bg_card_normal"
+                android:padding="10dp"
+                android:text="인식 상태 확인 중…"
+                android:textColor="@color/pm_text_sub"
+                android:textSize="12sp" />
+
             <!-- Notification Permission (Optional) -->
             <LinearLayout
                 android:layout_width="match_parent"

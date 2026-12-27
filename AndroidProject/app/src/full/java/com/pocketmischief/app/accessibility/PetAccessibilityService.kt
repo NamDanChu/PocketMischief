@@ -52,6 +52,13 @@ class PetAccessibilityService : AccessibilityService() {
         // Ignore our own overlay/settings events to avoid feedback loops & lag
         if (pkg == packageName) return
 
+        // A window state change from another app is the most direct "current app" signal.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            !pkg.isNullOrEmpty() && !isTransientSystemPackage(pkg)
+        ) {
+            activeWindowPackageRef.set(pkg)
+        }
+
         // Typing pulse only: never read or store event text.
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
             TypingPulse.pulse(pkg)
@@ -104,15 +111,52 @@ class PetAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Active app window root, skipping our own overlay/settings windows. */
+    private fun findForegroundRoot(): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow
+        val rootPkg = root?.packageName?.toString()
+        if (root != null && !rootPkg.isNullOrEmpty() && rootPkg != packageName) return root
+        if (root != null) {
+            @Suppress("DEPRECATION")
+            root.recycle()
+        }
+        val wins = runCatching { windows }.getOrNull() ?: return null
+        var fallback: AccessibilityNodeInfo? = null
+        for (w in wins) {
+            if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val r = runCatching { w.root }.getOrNull() ?: continue
+            val p = r.packageName?.toString()
+            if (p.isNullOrEmpty() || p == packageName) {
+                @Suppress("DEPRECATION")
+                r.recycle()
+                continue
+            }
+            if (w.isActive || w.isFocused) {
+                if (fallback != null && fallback !== r) {
+                    @Suppress("DEPRECATION")
+                    fallback.recycle()
+                }
+                return r
+            }
+            if (fallback == null) fallback = r else {
+                @Suppress("DEPRECATION")
+                r.recycle()
+            }
+        }
+        return fallback
+    }
+
     private fun scanCurrentWindow() {
-        val root = rootInActiveWindow ?: return
+        val root = findForegroundRoot() ?: return
         val pkg = root.packageName?.toString()
         if (pkg == packageName) {
             @Suppress("DEPRECATION")
             root.recycle()
             return
         }
-        activeWindowPackageRef.set(pkg)
+        if (!pkg.isNullOrEmpty() && !isTransientSystemPackage(pkg)) {
+            activeWindowPackageRef.set(pkg)
+        }
 
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
         val screenW = resources.displayMetrics.widthPixels
@@ -320,8 +364,8 @@ class PetAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val SCAN_DEBOUNCE_MS = 600L
-        private const val MAX_DEPTH = 10
-        private const val MAX_NODES = 120
+        private const val MAX_DEPTH = 16
+        private const val MAX_NODES = 220
         private const val MAX_PLATFORMS = 20
 
         @Volatile
@@ -341,14 +385,42 @@ class PetAccessibilityService : AccessibilityService() {
 
         fun getActiveWindowPackage(): String? = activeWindowPackageRef.get()
 
+        private fun isTransientSystemPackage(pkg: String): Boolean =
+            pkg == "com.android.systemui" || pkg.contains("inputmethod", ignoreCase = true)
+
+        /**
+         * Enabled check that tolerates the applicationId (com.namdanchu.ihavecat) differing
+         * from the class package (com.pocketmischief.app...). Matches flattened, short, and
+         * fully qualified component names, and also asks AccessibilityManager.
+         */
         fun isAccessibilityEnabled(context: Context): Boolean {
             if (isConnected) return true
+            val cls = PetAccessibilityService::class.java.name
+            val simple = PetAccessibilityService::class.java.simpleName
+            runCatching {
+                val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager
+                val list = am?.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                if (list != null && list.any { info ->
+                        val si = info.resolveInfo?.serviceInfo
+                        si != null && si.packageName == context.packageName &&
+                            (si.name == cls || si.name.endsWith(simple))
+                    }) {
+                    return true
+                }
+            }
             val enabled = Settings.Secure.getString(
                 context.contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             ) ?: return false
-            return enabled.contains(context.packageName) &&
-                enabled.contains(PetAccessibilityService::class.java.simpleName)
+            return enabled.split(':').any { entry ->
+                val e = entry.trim()
+                val slash = e.indexOf('/')
+                if (slash <= 0) return@any false
+                val pkg = e.substring(0, slash)
+                var name = e.substring(slash + 1)
+                if (name.startsWith(".")) name = pkg + name
+                pkg == context.packageName && (name == cls || name.endsWith(".$simple") || name == simple)
+            }
         }
     }
 }

@@ -31,3 +31,10 @@ store-assets/
 /cheese_cat_*.png
 /voxel_cheese_cat_*
 /walk_fixed_check.png
+/size_uniformity_check.png
+/luna_2d_*
+/coco_2d_*
+/all3_cats_*
+/build_luna_coco.py
+sprites_2d_luna/
+sprites_2d_coco/

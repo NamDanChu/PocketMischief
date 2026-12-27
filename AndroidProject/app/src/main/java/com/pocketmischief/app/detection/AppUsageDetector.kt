@@ -5,6 +5,7 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Process
@@ -23,70 +24,132 @@ class AppUsageDetector(private val context: Context) {
     private var cachedForegroundPackage: String? = null
     private var lastQueryTimeMs: Long = 0L
 
+    /**
+     * Usage access check.
+     * - MODE_ALLOWED: granted.
+     * - MODE_DEFAULT: fall back to the manifest permission check (some OEM builds keep DEFAULT).
+     * - Otherwise: probe queryUsageStats over the last day; a non-empty result proves access.
+     */
     fun hasUsageStatsPermission(): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appOps.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            appOps.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName
-            )
+        val mode = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    context.packageName
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    context.packageName
+                )
+            }
+        } catch (_: Exception) {
+            AppOpsManager.MODE_ERRORED
         }
-        return mode == AppOpsManager.MODE_ALLOWED
+        if (mode == AppOpsManager.MODE_ALLOWED) return true
+        if (mode == AppOpsManager.MODE_DEFAULT) {
+            val granted = context.checkPermission(
+                android.Manifest.permission.PACKAGE_USAGE_STATS,
+                Process.myPid(),
+                Process.myUid()
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) return true
+        }
+        return probeUsageStatsReadable()
+    }
+
+    private fun probeUsageStatsReadable(): Boolean {
+        val usm = usageStatsManager ?: return false
+        return try {
+            val now = System.currentTimeMillis()
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - DAY_MS, now)
+            !stats.isNullOrEmpty()
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**
-     * Queries UsageEvents with a 5-minute cold-start lookback and falls back to
-     * queryUsageStats(INTERVAL_DAILY) sorted by lastTimeUsed so the current foreground
-     * package is detected immediately instead of returning null.
+     * Current foreground package.
+     * 1. Usage events (ACTIVITY_RESUMED / MOVE_TO_FOREGROUND), tracking pauses so a package that
+     *    left the foreground is not reported as current.
+     * 2. If usage access is missing or nothing is known yet, the accessibility active window
+     *    (full flavor; always null in play flavor).
+     * 3. Long-range queryUsageStats fallback (last 24h, most recently used).
      */
     fun getCurrentForegroundPackage(): String? {
-        if (!hasUsageStatsPermission()) {
-            return ScreenInspectorBridge.getActiveWindowPackage()
+        val usageAllowed = hasUsageStatsPermission()
+        if (usageAllowed) {
+            queryUsageForeground()
         }
-        val usm = usageStatsManager ?: return cachedForegroundPackage
 
+        val a11yPkg = ScreenInspectorBridge.getActiveWindowPackage()
+            ?.takeIf { it.isNotBlank() && !isTransientSystemPackage(it) }
+
+        val result = when {
+            !usageAllowed -> a11yPkg ?: cachedForegroundPackage
+            cachedForegroundPackage != null -> cachedForegroundPackage
+            else -> a11yPkg ?: queryMostRecentlyUsed()
+        }
+        if (!result.isNullOrEmpty() && result != context.packageName) {
+            lastExternalForegroundPackage = result
+        }
+        lastDetectedForegroundPackage = result
+        return result
+    }
+
+    private fun queryUsageForeground() {
+        val usm = usageStatsManager ?: return
         val now = System.currentTimeMillis()
         val isColdStart = (cachedForegroundPackage == null || lastQueryTimeMs == 0L)
         val start = if (isColdStart) {
-            now - 300_000L
+            now - COLD_LOOKBACK_MS
         } else {
-            (lastQueryTimeMs - 1_500L).coerceAtLeast(now - 300_000L)
+            (lastQueryTimeMs - 1_500L).coerceAtLeast(now - COLD_LOOKBACK_MS)
         }
         lastQueryTimeMs = now
 
         try {
-            val events = usm.queryEvents(start, now)
+            val events = usm.queryEvents(start, now + 1_000L)
             val event = UsageEvents.Event()
             while (events.hasNextEvent()) {
                 events.getNextEvent(event)
-                val isResumed = event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
-                    @Suppress("DEPRECATION") (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND)
-                if (isResumed && !event.packageName.isNullOrEmpty()) {
-                    cachedForegroundPackage = event.packageName
-                }
-            }
-
-            // Cold-start fallback: if no ACTIVITY_RESUMED in the last 5 minutes, use queryUsageStats
-            if (cachedForegroundPackage == null) {
-                val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 300_000L, now)
-                val recent = stats?.maxByOrNull { it.lastTimeUsed }
-                if (recent != null && !recent.packageName.isNullOrEmpty() && recent.lastTimeUsed > 0L) {
-                    cachedForegroundPackage = recent.packageName
+                val pkg = event.packageName
+                if (pkg.isNullOrEmpty()) continue
+                val type = event.eventType
+                val isResumed = type == UsageEvents.Event.ACTIVITY_RESUMED ||
+                    @Suppress("DEPRECATION") (type == UsageEvents.Event.MOVE_TO_FOREGROUND)
+                if (isResumed) {
+                    cachedForegroundPackage = pkg
                 }
             }
         } catch (_: Exception) {
             // Ignore transient security/system errors
         }
+    }
 
-        return cachedForegroundPackage ?: ScreenInspectorBridge.getActiveWindowPackage()
+    private fun queryMostRecentlyUsed(): String? {
+        val usm = usageStatsManager ?: return null
+        return try {
+            val now = System.currentTimeMillis()
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, now - DAY_MS, now)
+            val recent = stats
+                ?.filter { !it.packageName.isNullOrEmpty() && it.lastTimeUsed > 0L }
+                ?.maxByOrNull { it.lastTimeUsed }
+            recent?.packageName?.also { cachedForegroundPackage = it }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isTransientSystemPackage(pkg: String): Boolean {
+        if (pkg == "com.android.systemui") return true
+        if (pkg.contains("inputmethod", ignoreCase = true)) return true
+        return false
     }
 
     fun resetCache() {
@@ -100,6 +163,17 @@ class AppUsageDetector(private val context: Context) {
     }
 
     companion object {
+        private const val COLD_LOOKBACK_MS = 6 * 60 * 60_000L
+        private const val DAY_MS = 24 * 60 * 60_000L
+
+        /** Last package returned by any detector instance in this process (for the settings screen). */
+        @Volatile
+        var lastDetectedForegroundPackage: String? = null
+
+        /** Last detected package other than Pocket Mischief itself. */
+        @Volatile
+        var lastExternalForegroundPackage: String? = null
+
         val CHAT_PACKAGES = setOf(
             "com.kakao.talk",
             "com.instagram.android",

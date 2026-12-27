@@ -14,6 +14,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Point
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -39,21 +40,19 @@ import com.pocketmischief.app.character.Layer2EffectType
 import com.pocketmischief.app.detection.AppUsageDetector
 import com.pocketmischief.app.detection.KeyboardVisibilityDetector
 import com.pocketmischief.app.detection.TypingPulse
-import com.pocketmischief.app.settings.MischiefIntensity
 import com.pocketmischief.app.overlay.OverlayManager
 import com.pocketmischief.app.overlay.PetOverlayView
 import com.pocketmischief.app.physics.PetPhysicsEngine
+import com.pocketmischief.app.settings.MischiefIntensity
 import com.pocketmischief.app.settings.PetSettings
 import kotlin.math.abs
-import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * v1.2.1 Performance-Optimized Foreground Service with 4-Wall Cat Righting Reflex:
- * - SENSOR_DELAY_UI + cachedDisplayRotation (zero Binder IPC / zero allocations in onSensorChanged)
- * - Cached safeBounds in OverlayManager + updateViewLayout ONLY when (x, y) actually changes
- * - Smart invalidate() ONLY when animation frame changes OR rotation changes >= 1 deg
- * - 4-Wall Cat Righting Reflex so the cat always rotates feet-first before touching any wall
+ * v1.5.0 Foreground Service:
+ * - Flat-on-Table Mode: stops erratic spinning when lying flat and hops/walks across app icons
+ * - Galaxy Z Flip Cover Screen Support: dynamically rebinds to active cover display or resized DEFAULT_DISPLAY
+ * - Uniform Sprite Sizing: dynamically sizes overlay window per animation at consistent physical scale
  */
 class PetOverlayService : Service(), SensorEventListener {
 
@@ -93,19 +92,35 @@ class PetOverlayService : Service(), SensorEventListener {
     private var lastImeVisible = false
     private var bellySavedRotation = 0f
 
+    private val coverRecheckRunnable = Runnable {
+        refreshFoldDisplayState()
+    }
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
-                    isScreenOn = false
                     overlayManager.removeLayer2Effect()
                     overlayManager.removeIconBlocker()
-                    unregisterSensors()
-                    stopLoops()
-                    syncCoverDisplay()
-                    startLoopsIfNeeded()
+                    // Before pausing, check if a Z Flip outer cover display is already STATE_ON!
+                    val activeCover = overlayManager.findActiveBuiltInDisplay(settings.showOnFoldCoverScreen)
+                    if (activeCover != null) {
+                        isScreenOn = true
+                        refreshFoldDisplayState()
+                    } else {
+                        isScreenOn = false
+                        unregisterSensors()
+                        stopLoops()
+                        // Samsung One UI often turns the cover screen ON right after inner screen OFF
+                        if (settings.showOnFoldCoverScreen) {
+                            handler.removeCallbacks(coverRecheckRunnable)
+                            handler.postDelayed(coverRecheckRunnable, 350L)
+                            handler.postDelayed(coverRecheckRunnable, 850L)
+                        }
+                    }
                 }
                 Intent.ACTION_SCREEN_ON -> {
+                    handler.removeCallbacks(coverRecheckRunnable)
                     isScreenOn = true
                     refreshFoldDisplayState()
                     evaluateAppVisibility()
@@ -132,7 +147,6 @@ class PetOverlayService : Service(), SensorEventListener {
             }
             lastDrawnRotation = player.rotationDegrees
             petView?.invalidate()
-            overlayManager.invalidateCoverPet()
             handler.postDelayed(this, player.frameDelayMs())
         }
     }
@@ -141,12 +155,17 @@ class PetOverlayService : Service(), SensorEventListener {
         override fun run() {
             if (!shouldRunPhysicsLoop()) return
             val now = SystemClock.uptimeMillis()
-            val dtSec = if (lastPhysicsTimeMs == 0L) 0.033f else ((now - lastPhysicsTimeMs) / 1000f)
+            val dtMs = if (lastPhysicsTimeMs == 0L) PHYSICS_STEP_MS else (now - lastPhysicsTimeMs).coerceIn(10L, 60L)
+            val dtSec = dtMs / 1000f
             lastPhysicsTimeMs = now
+
+            // Drive smooth 30fps flat-table strolling & parabolic hopping
+            controller.onPhysicsTick(dtMs)
 
             if (!controller.isGravitySuspended()) {
                 val bounds = overlayManager.getSafeBounds()
-                val size = overlayManager.petSizePx
+                val petW = overlayManager.getPetWindowWidth()
+                val petH = overlayManager.getPetWindowHeight()
                 val platforms = if (settings.appPlatformLandingEnabled) {
                     ScreenInspectorBridge.getDetectedPlatforms()
                 } else {
@@ -156,8 +175,8 @@ class PetOverlayService : Service(), SensorEventListener {
                     dtSec = dtSec,
                     curX = overlayManager.getPetLeftX(),
                     curY = overlayManager.getPetTopY(),
-                    petW = size,
-                    petH = size,
+                    petW = petW,
+                    petH = petH,
                     safeBounds = bounds,
                     platforms = platforms,
                     usePlatforms = settings.appPlatformLandingEnabled
@@ -165,7 +184,12 @@ class PetOverlayService : Service(), SensorEventListener {
                 if (result.moved) {
                     overlayManager.setPetPosition(result.newX, result.newY)
                 }
+                val wasRotated = abs(player.rotationDegrees) > 1f
                 player.rotationDegrees = result.rotationDeg
+                val isRotated = abs(player.rotationDegrees) > 1f
+                if (wasRotated != isRotated) {
+                    overlayManager.syncPetWindowSizeForAnimation(player)
+                }
                 if (abs(result.rotationDeg - lastDrawnRotation) >= 1f) {
                     lastDrawnRotation = result.rotationDeg
                     petView?.invalidate()
@@ -189,13 +213,38 @@ class PetOverlayService : Service(), SensorEventListener {
         }
     }
 
+    private fun createPetOverlayView(viewContext: Context): PetOverlayView {
+        return PetOverlayView(
+            context = viewContext,
+            player = player,
+            onDragStart = {
+                if (bellyBlocking) cancelBellyBlock(restore = true)
+                physicsEngine.resetVelocity()
+                controller.onDragStart()
+            },
+            onDragMove = { dx, dy -> overlayManager.movePetBy(dx, dy) },
+            onDragEnd = {
+                physicsEngine.onDragReleased()
+                controller.onDragEnd()
+            },
+            onTap = {
+                if (bellyBlocking) {
+                    dismissBellyBlock(fromTap = true)
+                } else {
+                    controller.onTap()
+                }
+            }
+        )
+    }
+
     override fun onCreate() {
         super.onCreate()
         settings = PetSettings(this)
         player = AnimationPlayer(this)
         overlayManager = OverlayManager(this)
         usageDetector = AppUsageDetector(this)
-        physicsEngine = PetPhysicsEngine(resources.displayMetrics.density.coerceAtLeast(1f))
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        physicsEngine = PetPhysicsEngine(density)
         keyboardDetector = KeyboardVisibilityDetector(this)
         keyboardDetector.start()
 
@@ -226,6 +275,7 @@ class PetOverlayService : Service(), SensorEventListener {
         player.loadCharacter(loadedCharacterId)
 
         controller = CharacterController(
+            density = density,
             onStateChanged = { _, animName, flipX, explicitRotationDeg ->
                 player.flipHorizontal = flipX
                 if (explicitRotationDeg != null) {
@@ -233,13 +283,18 @@ class PetOverlayService : Service(), SensorEventListener {
                     lastDrawnRotation = explicitRotationDeg
                 }
                 player.setAnimation(animName)
+                overlayManager.syncPetWindowSizeForAnimation(player)
                 petView?.invalidate()
-                overlayManager.invalidateCoverPet()
             },
             onMoveDelta = { dx, dy -> overlayManager.movePetBy(dx, dy) },
+            onSetPetFootCenter = { cx, bottomY -> overlayManager.setPetFootCenter(cx, bottomY) },
+            getPetFootCenter = { overlayManager.getPetFootCenter() },
             getPetTopY = { overlayManager.getPetTopY() },
             getTargetTopBarPetY = { computeTopBarPetY() },
+            getSafeBounds = { overlayManager.getSafeBounds() },
             getLandingSurface = { physicsEngine.currentSurface },
+            isFlatOnTable = { settings.gravityPhysicsEnabled && physicsEngine.isFlatOnTable },
+            getFlatHopTargets = { buildFlatHopTargets() },
             onJumpImpulse = { physicsEngine.applyJumpImpulse() },
             onTriggerLayer2Effect = { effect ->
                 if (!isPaused && isScreenOn && !hiddenByFoldCover) {
@@ -253,29 +308,9 @@ class PetOverlayService : Service(), SensorEventListener {
         )
         applyControllerSettings()
 
-        val view = PetOverlayView(
-            context = this,
-            player = player,
-            onDragStart = {
-                if (bellyBlocking) cancelBellyBlock(restore = true)
-                physicsEngine.resetVelocity()
-                controller.onDragStart()
-            },
-            onDragMove = { dx, dy -> overlayManager.movePetBy(dx, dy) },
-            onDragEnd = {
-                physicsEngine.onDragReleased()
-                controller.onDragEnd()
-            },
-            onTap = {
-                if (bellyBlocking) {
-                    dismissBellyBlock(fromTap = true)
-                } else {
-                    controller.onTap()
-                }
-            }
-        )
+        val view = createPetOverlayView(this)
         petView = view
-        overlayManager.attachPet(view)
+        overlayManager.attachPet(view, player)
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -291,6 +326,17 @@ class PetOverlayService : Service(), SensorEventListener {
         startLoopsIfNeeded()
     }
 
+    private fun buildFlatHopTargets(): List<Rect> {
+        val result = mutableListOf<Rect>()
+        for (icon in ScreenInspectorBridge.getDetectedIcons()) {
+            result.add(icon.bounds)
+        }
+        for (ledge in ScreenInspectorBridge.getDetectedPlatforms()) {
+            result.add(Rect(ledge.left, ledge.topY, ledge.right, ledge.topY + 24))
+        }
+        return result
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         refreshFoldDisplayState()
@@ -304,10 +350,7 @@ class PetOverlayService : Service(), SensorEventListener {
                 if (isPaused) {
                     overlayManager.removeLayer2Effect()
                     overlayManager.removeIconBlocker()
-                    overlayManager.detachCoverPet()
                     unregisterSensors()
-                } else {
-                    syncCoverDisplay()
                 }
                 updateNotification()
                 applyVisibilityAndLoops()
@@ -357,6 +400,7 @@ class PetOverlayService : Service(), SensorEventListener {
     }
 
     private fun shutdownCompletely() {
+        handler.removeCallbacks(coverRecheckRunnable)
         unregisterSensors()
         stopLoops()
         overlayManager.detachPet()
@@ -366,6 +410,7 @@ class PetOverlayService : Service(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(coverRecheckRunnable)
         unregisterSensors()
         stopLoops()
         runCatching { unregisterReceiver(screenReceiver) }
@@ -388,7 +433,7 @@ class PetOverlayService : Service(), SensorEventListener {
         val vals = event.values
         when (event.sensor.type) {
             Sensor.TYPE_GRAVITY -> {
-                physicsEngine.updateSensorGravity(vals[0], vals[1], rot)
+                physicsEngine.updateSensorGravity(vals[0], vals[1], vals[2], rot)
             }
             Sensor.TYPE_LINEAR_ACCELERATION -> {
                 checkShake(vals[0], vals[1], vals[2])
@@ -399,7 +444,12 @@ class PetOverlayService : Service(), SensorEventListener {
                 filteredGravity[1] = alpha * filteredGravity[1] + (1f - alpha) * vals[1]
                 filteredGravity[2] = alpha * filteredGravity[2] + (1f - alpha) * vals[2]
                 if (gravitySensor == null) {
-                    physicsEngine.updateSensorGravity(filteredGravity[0], filteredGravity[1], rot)
+                    physicsEngine.updateSensorGravity(
+                        filteredGravity[0],
+                        filteredGravity[1],
+                        filteredGravity[2],
+                        rot
+                    )
                 }
                 if (linearAccelSensor == null) {
                     checkShake(
@@ -428,9 +478,10 @@ class PetOverlayService : Service(), SensorEventListener {
 
     private fun updateCachedDisplayRotation() {
         cachedDisplayRotation = runCatching {
-            val defaultDisplay = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
-            if (defaultDisplay != null) {
-                defaultDisplay.rotation
+            val activeDisplay = displayManager?.getDisplay(overlayManager.currentDisplayId)
+                ?: displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+            if (activeDisplay != null) {
+                activeDisplay.rotation
             } else {
                 val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
                 @Suppress("DEPRECATION")
@@ -459,7 +510,6 @@ class PetOverlayService : Service(), SensorEventListener {
         }
     }
 
-
     private fun maybeTriggerChatBelly() {
         if (!settings.chatBellyBlockEnabled || bellyBlocking || isPaused || !isScreenOn || hiddenByFoldCover) return
         if (!shouldShowPet()) return
@@ -469,13 +519,10 @@ class PetOverlayService : Service(), SensorEventListener {
         lastImeVisible = imeNow
         val typing = TypingPulse.isRecent(2800L)
         if (!imeNow && !typing) return
-        // Only react to a fresh keyboard appearance or a recent typing pulse.
         if (!imeOpened && !typing) return
 
         val fg = usageDetector.getCurrentForegroundPackage()
         val chatApp = usageDetector.isChatApp(fg) || usageDetector.isChatApp(TypingPulse.lastPackage)
-        // Keyboard visible means the user is typing. Chat apps are the intended case,
-        // but any visible IME is accepted so Play flavor works without accessibility.
         if (!imeNow && !chatApp && !typing) return
 
         val now = SystemClock.uptimeMillis()
@@ -491,7 +538,6 @@ class PetOverlayService : Service(), SensorEventListener {
             MischiefIntensity.WILD -> 0.68f
         }
         if (Random.nextFloat() > chance) {
-            // Failed roll still spaces attempts a little so it stays occasional.
             lastBellyTriggerMs = now - cooldown + 12_000L
             return
         }
@@ -512,13 +558,14 @@ class PetOverlayService : Service(), SensorEventListener {
         player.rotationDegrees = 0f
         player.setAnimation("show_belly", forceRestart = true)
 
-        val density = resources.displayMetrics.density
-        val base = overlayManager.petSizePx
-        val w = (base * 1.35f).toInt()
-        val h = (base * 1.35f + 42f * density).toInt()
-        overlayManager.setPetWindowSize(w, h)
+        val phrases = arrayOf("채팅 멈춰! 내 배 만져!", "나부터 쓰다듬어줘!")
+        petView?.speechBubble = phrases[Random.nextInt(phrases.size)]
+        petView?.showHeart = false
+        overlayManager.syncPetWindowSizeForAnimation(player, hasBubble = true)
 
+        val density = resources.displayMetrics.density
         val bounds = overlayManager.getSafeBounds()
+        val h = overlayManager.getPetWindowHeight()
         val imeH = keyboardDetector.imeHeightPx
         val keyboardTop = if (imeH > 80) {
             (bounds.bottom - imeH).coerceAtLeast(bounds.top + h)
@@ -529,10 +576,6 @@ class PetOverlayService : Service(), SensorEventListener {
         val targetCenterY = (keyboardTop - h / 2 - (8f * density).toInt())
             .coerceIn(bounds.top + h / 2, bounds.bottom - h / 2)
         overlayManager.movePetNear(targetCenterX, targetCenterY)
-
-        val phrases = arrayOf("채팅 멈춰! 내 배 만져!", "나부터 쓰다듬어줘!")
-        petView?.speechBubble = phrases[Random.nextInt(phrases.size)]
-        petView?.showHeart = false
         petView?.invalidate()
 
         handler.removeCallbacks(bellyEndRunnable)
@@ -562,10 +605,9 @@ class PetOverlayService : Service(), SensorEventListener {
         handler.removeCallbacks(bellyFinishRunnable)
         petView?.speechBubble = null
         petView?.showHeart = false
-        val base = overlayManager.petSizePx
-        overlayManager.setPetWindowSize(base, base)
         player.rotationDegrees = bellySavedRotation
         controller.endBellyBlock(walkAway = true)
+        overlayManager.syncPetWindowSizeForAnimation(player, hasBubble = false)
         petView?.invalidate()
     }
 
@@ -578,9 +620,8 @@ class PetOverlayService : Service(), SensorEventListener {
         petView?.speechBubble = null
         petView?.showHeart = false
         if (restore) {
-            val base = overlayManager.petSizePx
-            overlayManager.setPetWindowSize(base, base)
             controller.endBellyBlock(walkAway = false)
+            overlayManager.syncPetWindowSizeForAnimation(player, hasBubble = false)
         }
     }
 
@@ -589,14 +630,15 @@ class PetOverlayService : Service(), SensorEventListener {
         if (newChar != loadedCharacterId) {
             loadedCharacterId = newChar
             player.loadCharacter(loadedCharacterId)
+            overlayManager.syncPetWindowSizeForAnimation(player)
             petView?.invalidate()
-            overlayManager.invalidateCoverPet()
             updateNotification()
         }
         applyControllerSettings()
         if (!settings.gravityPhysicsEnabled) {
             player.rotationDegrees = 0f
             lastDrawnRotation = 0f
+            overlayManager.syncPetWindowSizeForAnimation(player)
             petView?.invalidate()
         }
         refreshFoldDisplayState()
@@ -614,12 +656,12 @@ class PetOverlayService : Service(), SensorEventListener {
     }
 
     private fun evaluateAppVisibility() {
-        val hasUsagePerm = usageDetector.hasUsageStatsPermission()
-        val fg = if (hasUsagePerm) usageDetector.getCurrentForegroundPackage() else null
+        val fg = usageDetector.getCurrentForegroundPackage()
+        val hasUsagePerm = !fg.isNullOrEmpty()
 
         if (settings.alwaysShowMode) {
             visibleForCurrentApp = true
-            if (hasUsagePerm && fg != null && fg != packageName && settings.allowedAppPackages.contains(fg)) {
+            if (fg != null && fg != packageName && settings.allowedAppPackages.contains(fg)) {
                 if (fg != lastTriggeredAllowedPackage) {
                     lastTriggeredAllowedPackage = fg
                     if (settings.biteOpenEffectEnabled && !isPaused && isScreenOn && !hiddenByFoldCover) {
@@ -638,7 +680,7 @@ class PetOverlayService : Service(), SensorEventListener {
                 visibleForCurrentApp = false
                 lastTriggeredAllowedPackage = null
             } else {
-                val isAllowed = fg != null && fg != packageName && allowed.contains(fg)
+                val isAllowed = fg != packageName && allowed.contains(fg)
                 visibleForCurrentApp = isAllowed
                 if (isAllowed && fg != lastTriggeredAllowedPackage) {
                     lastTriggeredAllowedPackage = fg
@@ -658,7 +700,7 @@ class PetOverlayService : Service(), SensorEventListener {
 
     private fun computeTopBarPetY(): Int {
         val bounds = overlayManager.getSafeBounds()
-        val petH = overlayManager.petSizePx
+        val petH = overlayManager.getPetWindowHeight()
         val detectedLedge = ScreenInspectorBridge.getDetectedAppTopLedgeY()
         val ledgeY = detectedLedge ?: bounds.top
         val feetOverlap = (12f * resources.displayMetrics.density).toInt()
@@ -717,39 +759,34 @@ class PetOverlayService : Service(), SensorEventListener {
     }
 
     private fun refreshFoldDisplayState() {
+        val activeDisplay = overlayManager.findActiveBuiltInDisplay(settings.showOnFoldCoverScreen)
+        if (activeDisplay != null) {
+            isScreenOn = true
+            petView = overlayManager.syncToActiveDisplay(
+                targetDisplay = activeDisplay,
+                player = player,
+                createView = { ctx -> createPetOverlayView(ctx) }
+            )
+        } else {
+            isScreenOn = false
+        }
         updateCachedDisplayRotation()
-        overlayManager.onDisplayMetricsChanged()
-        val isCover = overlayManager.isNarrowFoldCoverDisplay()
+        val isCover = overlayManager.isCoverScreenDisplay()
         hiddenByFoldCover = isCover && !settings.showOnFoldCoverScreen
-        syncCoverDisplay()
         applyVisibilityAndLoops()
     }
 
-    private fun syncCoverDisplay() {
-        overlayManager.syncSecondaryCoverDisplay(
-            enabled = settings.showOnFoldCoverScreen && !isPaused,
-            player = player,
-            onTap = {
-                if (bellyBlocking) {
-                    dismissBellyBlock(fromTap = true)
-                } else {
-                    controller.onTap()
-                }
-            }
-        )
-    }
-
     private fun shouldShowPet(): Boolean =
-        !isPaused && !hiddenByFoldCover && visibleForCurrentApp
+        !isPaused && !hiddenByFoldCover && (visibleForCurrentApp || overlayManager.isActiveSecondaryCoverDisplay())
 
     private fun shouldRunAnimLoop(): Boolean =
-        !isPaused && ((isScreenOn && shouldShowPet()) || overlayManager.hasActiveCoverOverlay())
+        !isPaused && isScreenOn && shouldShowPet()
 
     private fun shouldRunPhysicsLoop(): Boolean =
         !isPaused && isScreenOn && shouldShowPet() && settings.gravityPhysicsEnabled
 
     private fun applyVisibilityAndLoops() {
-        overlayManager.setPetVisible(shouldShowPet())
+        overlayManager.setPetVisible(shouldShowPet() && isScreenOn)
         startLoopsIfNeeded()
     }
 
@@ -758,7 +795,7 @@ class PetOverlayService : Service(), SensorEventListener {
         handler.removeCallbacks(physicsRunnable)
         handler.removeCallbacks(usagePollRunnable)
         syncSensors()
-        if (isPaused) return
+        if (isPaused || !isScreenOn) return
         if (shouldRunAnimLoop()) {
             handler.post(frameRunnable)
         }
@@ -766,9 +803,7 @@ class PetOverlayService : Service(), SensorEventListener {
             lastPhysicsTimeMs = SystemClock.uptimeMillis()
             handler.post(physicsRunnable)
         }
-        if (isScreenOn) {
-            handler.postDelayed(usagePollRunnable, USAGE_POLL_INTERVAL_MS)
-        }
+        handler.postDelayed(usagePollRunnable, USAGE_POLL_INTERVAL_MS)
     }
 
     private fun stopLoops() {

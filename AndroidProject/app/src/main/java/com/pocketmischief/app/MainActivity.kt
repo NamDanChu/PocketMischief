@@ -50,6 +50,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvAccessibilityPermStatus: TextView
     private lateinit var btnAccessibilityPerm: MaterialButton
     private lateinit var btnOpenAppInfo: MaterialButton
+    private lateinit var tvDetectionLiveStatus: TextView
+    private val detectionStatusHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val detectionStatusRunnable = object : Runnable {
+        override fun run() {
+            refreshPermissionCards()
+            detectionStatusHandler.postDelayed(this, 1500L)
+        }
+    }
     private lateinit var tvNotifPermStatus: TextView
     private lateinit var btnNotifPerm: MaterialButton
     private lateinit var characterContainer: LinearLayout
@@ -103,6 +111,13 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshPermissionCards()
         syncUiFromSettings()
+        detectionStatusHandler.removeCallbacks(detectionStatusRunnable)
+        detectionStatusHandler.postDelayed(detectionStatusRunnable, 1500L)
+    }
+
+    override fun onPause() {
+        detectionStatusHandler.removeCallbacks(detectionStatusRunnable)
+        super.onPause()
     }
 
     private fun bindViews() {
@@ -115,6 +130,7 @@ class MainActivity : AppCompatActivity() {
         tvAccessibilityPermStatus = findViewById(R.id.tvAccessibilityPermStatus)
         btnAccessibilityPerm = findViewById(R.id.btnAccessibilityPerm)
         btnOpenAppInfo = findViewById(R.id.btnOpenAppInfo)
+        tvDetectionLiveStatus = findViewById(R.id.tvDetectionLiveStatus)
         tvNotifPermStatus = findViewById(R.id.tvNotifPermStatus)
         btnNotifPerm = findViewById(R.id.btnNotifPerm)
         characterContainer = findViewById(R.id.characterContainer)
@@ -406,6 +422,7 @@ class MainActivity : AppCompatActivity() {
             "미허용 (실제 아이콘 클릭 차단·앱 상단 인식에 필요)"
         }
         btnAccessibilityPerm.text = if (accOk) "완료" else "설정"
+        refreshDetectionLiveStatus(usageOk, accOk)
 
         val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -415,6 +432,46 @@ class MainActivity : AppCompatActivity() {
         }
         tvNotifPermStatus.text = if (notifOk) "허용됨" else "상단 알림의 일시정지·종료 버튼을 표시해요"
         btnNotifPerm.text = if (notifOk) "완료" else "허용"
+    }
+
+    private fun appLabelFor(pkg: String?): String {
+        if (pkg.isNullOrEmpty()) return "없음"
+        if (pkg == packageName) return "Pocket Mischief (이 앱)"
+        val label = runCatching {
+            val pm = packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        }.getOrNull()
+        return if (label.isNullOrEmpty()) pkg else "$label ($pkg)"
+    }
+
+    private fun refreshDetectionLiveStatus(usageOk: Boolean, accOk: Boolean) {
+        val detected = runCatching { usageDetector.getCurrentForegroundPackage() }.getOrNull()
+        val sb = StringBuilder()
+        sb.append("현재 앱 인식 (사용 정보 접근): ")
+        sb.append(if (usageOk) "허용됨" else "미허용")
+        sb.append("\n감지된 현재 앱: ").append(appLabelFor(detected))
+        val lastOther = AppUsageDetector.lastExternalForegroundPackage
+        if (!lastOther.isNullOrEmpty() && lastOther != detected) {
+            sb.append("\n최근 감지된 다른 앱: ").append(appLabelFor(lastOther))
+        }
+        if (BuildConfig.ENABLE_ACCESSIBILITY) {
+            val a11yPkg = ScreenInspectorBridge.getActiveWindowPackage()
+            val icons = ScreenInspectorBridge.getDetectedIcons().size
+            val platforms = ScreenInspectorBridge.getDetectedPlatforms().size
+            sb.append("\n화면·아이콘 인식 (접근성): ").append(if (accOk) "켜짐" else "꺼짐")
+            if (accOk) {
+                sb.append("\n접근성이 본 화면: ").append(appLabelFor(a11yPkg))
+                sb.append(" · 아이콘 ").append(icons).append("개 · 발판 ").append(platforms).append("개")
+            } else {
+                sb.append("\nAndroid 13 이상에서 직접 설치한 APK는 접근성 토글이 '제한된 설정'으로 막힐 수 있어요. 앱 정보 > 우측 상단 ⋮ > 제한된 설정 허용 후 다시 켜주세요.")
+            }
+            if (!usageOk && !accOk) {
+                sb.append("\n현재 앱 인식을 쓰려면 사용 정보 접근 또는 화면 인식(접근성) 중 하나를 켜주세요.")
+            }
+        } else if (!usageOk) {
+            sb.append("\n현재 앱 인식을 쓰려면 앱 사용 기록 권한을 허용해 주세요.")
+        }
+        tvDetectionLiveStatus.text = sb.toString()
     }
 
     private fun updateSelectedAppsSummary() {

@@ -1,9 +1,11 @@
 package com.pocketmischief.app.physics
 
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.Surface
 import com.pocketmischief.app.accessibility.PlatformLedge
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.random.Random
 
 enum class LandingSurface(val targetRotationDeg: Float) {
@@ -25,12 +27,12 @@ data class PhysicsStepResult(
 )
 
 /**
- * v1.2.1 4-Wall Cat Righting Reflex Physics Engine:
- * - Continuously determines dominant gravity wall (BOTTOM, LEFT, RIGHT, TOP)
- * - Rapidly right-rotates the cat in mid-air (~28 deg / 33ms tick = 90 deg in ~105ms)
- *   so the cat ALWAYS lands feet-first before touching any wall!
- * - Supports grounding and walking on ALL 4 walls + organized app icon platforms on BOTTOM
- * - Zero violent wall jitter/bouncing; skips updates when grounded and stationary
+ * v1.5.0 4-Wall Cat Righting Reflex + Flat-on-Table Mode Physics Engine:
+ * - Detects when the phone lies flat on a table/floor using hysteresis on (|gz|, hypot(gx, gy))
+ *   so tiny tilt sensor noise NEVER spins or tumbles the cat when lying flat.
+ * - While flat on a table, smoothly levels rotation to 0 deg and lets CharacterController
+ *   drive playful app-to-app walking & parabolic hopping.
+ * - When picked up and tilted, seamlessly resumes 2D tilt gravity + 4-Wall Cat Righting Reflex.
  */
 class PetPhysicsEngine(private val density: Float) {
 
@@ -50,31 +52,65 @@ class PetPhysicsEngine(private val density: Float) {
         private set
 
     @Volatile
+    var isFlatOnTable: Boolean = false
+        private set
+
+    @Volatile
     private var gx: Float = 0f
     @Volatile
     private var gy: Float = 9.81f
+    @Volatile
+    private var gz: Float = 0f
 
-    fun updateSensorGravity(sensorX: Float, sensorY: Float, displayRotation: Int) {
+    private var flatCandidateSinceMs: Long = 0L
+
+    fun updateSensorGravity(sensorX: Float, sensorY: Float, sensorZ: Float = 0f, displayRotation: Int) {
+        val mappedGx: Float
+        val mappedGy: Float
         when (displayRotation) {
             Surface.ROTATION_0 -> {
-                gx = -sensorX
-                gy = sensorY
+                mappedGx = -sensorX
+                mappedGy = sensorY
             }
             Surface.ROTATION_90 -> {
-                gx = sensorY
-                gy = sensorX
+                mappedGx = sensorY
+                mappedGy = sensorX
             }
             Surface.ROTATION_180 -> {
-                gx = sensorX
-                gy = -sensorY
+                mappedGx = sensorX
+                mappedGy = -sensorY
             }
             Surface.ROTATION_270 -> {
-                gx = -sensorY
-                gy = -sensorX
+                mappedGx = -sensorY
+                mappedGy = -sensorX
             }
             else -> {
-                gx = -sensorX
-                gy = sensorY
+                mappedGx = -sensorX
+                mappedGy = sensorY
+            }
+        }
+        gx = mappedGx
+        gy = mappedGy
+        gz = sensorZ
+
+        // Hysteresis flat-table detector
+        val absZ = abs(sensorZ)
+        val horizMag = hypot(mappedGx, mappedGy)
+        val now = SystemClock.uptimeMillis()
+        if (!isFlatOnTable) {
+            if (absZ >= FLAT_ENTER_MIN_Z && horizMag <= FLAT_ENTER_MAX_HORIZ) {
+                if (flatCandidateSinceMs == 0L) {
+                    flatCandidateSinceMs = now
+                } else if (now - flatCandidateSinceMs >= FLAT_ENTER_HOLD_MS) {
+                    isFlatOnTable = true
+                }
+            } else {
+                flatCandidateSinceMs = 0L
+            }
+        } else {
+            if (horizMag >= FLAT_EXIT_MIN_HORIZ || absZ < FLAT_EXIT_MIN_Z) {
+                isFlatOnTable = false
+                flatCandidateSinceMs = 0L
             }
         }
     }
@@ -162,6 +198,27 @@ class PetPhysicsEngine(private val density: Float) {
         platforms: List<PlatformLedge>,
         usePlatforms: Boolean
     ): PhysicsStepResult {
+        // Flat-on-Table Mode: smoothly level to 0 deg, zero wall tumbling or drift!
+        if (isFlatOnTable) {
+            currentSurface = LandingSurface.BOTTOM
+            currentRotationDeg = stepAngleShortest(currentRotationDeg, 0f, RIGHTING_DEG_PER_TICK)
+            vx = 0f
+            vy = 0f
+            isGrounded = true
+            currentLedge = null
+            isShakenAirborne = false
+            return PhysicsStepResult(
+                newX = curX,
+                newY = curY,
+                moved = false,
+                rotationDeg = currentRotationDeg,
+                surface = LandingSurface.BOTTOM,
+                isGrounded = true,
+                justLanded = false,
+                hitEdge = false
+            )
+        }
+
         val dt = dtSec.coerceIn(0.01f, 0.05f)
         val curGx = gx
         val curGy = gy
@@ -170,12 +227,10 @@ class PetPhysicsEngine(private val density: Float) {
         // 1. Determine dominant gravity wall & perform pre-impact Cat Righting Reflex!
         val targetSurface = computeTargetSurface(curGx, curGy)
         if (targetSurface != currentSurface) {
-            // Gravity direction shifted to a new wall -> detach cleanly so cat falls & rights itself
             isGrounded = false
             currentLedge = null
             currentSurface = targetSurface
         }
-        // Fast shortest-angle turn (~28 deg/tick -> 90 deg in ~105ms, well before hitting any wall!)
         currentRotationDeg = stepAngleShortest(
             currentRotationDeg,
             currentSurface.targetRotationDeg,
@@ -219,7 +274,6 @@ class PetPhysicsEngine(private val density: Float) {
         vx += effGx * accelScale * dt
         vy += effGy * accelScale * dt
 
-        // Tangential friction when grounded, gentle air drag when airborne
         val damping = if (isGrounded) 0.80f else 0.96f
         when (currentSurface) {
             LandingSurface.BOTTOM, LandingSurface.TOP -> vx *= damping
@@ -268,7 +322,6 @@ class PetPhysicsEngine(private val density: Float) {
                 groundedNow = true
                 landedLedge = bestLedge
                 landedNow = !wasGrounded
-                // Snap angle cleanly on landing
                 currentRotationDeg = currentSurface.targetRotationDeg
             }
         }
@@ -344,5 +397,10 @@ class PetPhysicsEngine(private val density: Float) {
     companion object {
         private const val TANGENTIAL_DEADZONE = 1.45f
         private const val RIGHTING_DEG_PER_TICK = 28f
+        private const val FLAT_ENTER_MIN_Z = 7.8f
+        private const val FLAT_ENTER_MAX_HORIZ = 3.2f
+        private const val FLAT_ENTER_HOLD_MS = 300L
+        private const val FLAT_EXIT_MIN_HORIZ = 4.4f
+        private const val FLAT_EXIT_MIN_Z = 6.8f
     }
 }
