@@ -37,6 +37,7 @@ import com.pocketmischief.app.accessibility.ScreenInspectorBridge
 import com.pocketmischief.app.character.AnimationPlayer
 import com.pocketmischief.app.character.CharacterController
 import com.pocketmischief.app.character.Layer2EffectType
+import com.pocketmischief.app.character.PetState
 import com.pocketmischief.app.detection.AppUsageDetector
 import com.pocketmischief.app.detection.KeyboardVisibilityDetector
 import com.pocketmischief.app.detection.TypingPulse
@@ -70,6 +71,9 @@ class PetOverlayService : Service(), SensorEventListener {
     private var linearAccelSensor: Sensor? = null
     private var fallbackAccelSensor: Sensor? = null
     private var sensorsRegistered = false
+    private var animLoopPosted = false
+    private var physicsLoopPosted = false
+    private var usageLoopPosted = false
 
     @Volatile
     private var cachedDisplayRotation: Int = Surface.ROTATION_0
@@ -138,7 +142,10 @@ class PetOverlayService : Service(), SensorEventListener {
 
     private val frameRunnable = object : Runnable {
         override fun run() {
-            if (!shouldRunAnimLoop()) return
+            if (!shouldRunAnimLoop()) {
+                animLoopPosted = false
+                return
+            }
             val delay = player.frameDelayMs()
             controller.onTick(delay)
             val finishedNonLoop = player.advanceFrame()
@@ -153,7 +160,10 @@ class PetOverlayService : Service(), SensorEventListener {
 
     private val physicsRunnable = object : Runnable {
         override fun run() {
-            if (!shouldRunPhysicsLoop()) return
+            if (!shouldRunPhysicsLoop()) {
+                physicsLoopPosted = false
+                return
+            }
             val now = SystemClock.uptimeMillis()
             val dtMs = if (lastPhysicsTimeMs == 0L) PHYSICS_STEP_MS else (now - lastPhysicsTimeMs).coerceIn(10L, 60L)
             val dtSec = dtMs / 1000f
@@ -184,12 +194,8 @@ class PetOverlayService : Service(), SensorEventListener {
                 if (result.moved) {
                     overlayManager.setPetPosition(result.newX, result.newY)
                 }
-                val wasRotated = abs(player.rotationDegrees) > 1f
+                // v1.5.1: stable window size -> rotation changes never resize the overlay window.
                 player.rotationDegrees = result.rotationDeg
-                val isRotated = abs(player.rotationDegrees) > 1f
-                if (wasRotated != isRotated) {
-                    overlayManager.syncPetWindowSizeForAnimation(player)
-                }
                 if (abs(result.rotationDeg - lastDrawnRotation) >= 1f) {
                     lastDrawnRotation = result.rotationDeg
                     petView?.invalidate()
@@ -200,13 +206,32 @@ class PetOverlayService : Service(), SensorEventListener {
             } else {
                 physicsEngine.resetVelocity()
             }
-            handler.postDelayed(this, PHYSICS_STEP_MS)
+            handler.postDelayed(this, nextPhysicsDelayMs())
         }
+    }
+
+    /**
+     * v1.5.1: 30fps while the cat is moving / airborne / rotating / flat-strolling,
+     * ~15fps while it is resting still (idle, loaf, sleep...) to cut main-thread wakeups.
+     */
+    private fun nextPhysicsDelayMs(): Long {
+        val st = controller.state
+        if (st == PetState.FLAT_STROLL || st == PetState.FLAT_HOP || st == PetState.DRAGGED) return PHYSICS_STEP_MS
+        if (!physicsEngine.isGrounded || physicsEngine.isShakenAirborne) return PHYSICS_STEP_MS
+        if (abs(physicsEngine.vx) > 2f || abs(physicsEngine.vy) > 2f) return PHYSICS_STEP_MS
+        if (abs(player.rotationDegrees - physicsEngine.currentRotationDeg) >= 0.5f) return PHYSICS_STEP_MS
+        if (st == PetState.WALK || st == PetState.APPROACH_WALL || st == PetState.CLIMB_WALL ||
+            st == PetState.TOP_BAR_WALK || st == PetState.JUMP || st == PetState.SHAKEN
+        ) return PHYSICS_STEP_MS
+        return PHYSICS_IDLE_STEP_MS
     }
 
     private val usagePollRunnable = object : Runnable {
         override fun run() {
-            if (!isScreenOn || isPaused) return
+            if (!isScreenOn || isPaused) {
+                usageLoopPosted = false
+                return
+            }
             evaluateAppVisibility()
             maybeTriggerChatBelly()
             handler.postDelayed(this, USAGE_POLL_INTERVAL_MS)
@@ -791,25 +816,48 @@ class PetOverlayService : Service(), SensorEventListener {
     }
 
     private fun startLoopsIfNeeded() {
-        handler.removeCallbacks(frameRunnable)
-        handler.removeCallbacks(physicsRunnable)
-        handler.removeCallbacks(usagePollRunnable)
         syncSensors()
-        if (isPaused || !isScreenOn) return
+        val active = !isPaused && isScreenOn
+        ScreenInspectorBridge.setOverlayActive(active && shouldShowPet())
+        if (!active) {
+            stopLoops()
+            return
+        }
+        // v1.5.1: this is called from the 1s usage poll (via evaluateAppVisibility). v1.5.0 removed
+        // and re-posted the animation/physics loops every second, which advanced an extra animation
+        // frame and ran an extra physics step each time. Now running loops are left alone.
         if (shouldRunAnimLoop()) {
-            handler.post(frameRunnable)
+            if (!animLoopPosted) {
+                animLoopPosted = true
+                handler.post(frameRunnable)
+            }
+        } else if (animLoopPosted) {
+            handler.removeCallbacks(frameRunnable)
+            animLoopPosted = false
         }
         if (shouldRunPhysicsLoop()) {
-            lastPhysicsTimeMs = SystemClock.uptimeMillis()
-            handler.post(physicsRunnable)
+            if (!physicsLoopPosted) {
+                physicsLoopPosted = true
+                lastPhysicsTimeMs = SystemClock.uptimeMillis()
+                handler.post(physicsRunnable)
+            }
+        } else if (physicsLoopPosted) {
+            handler.removeCallbacks(physicsRunnable)
+            physicsLoopPosted = false
         }
-        handler.postDelayed(usagePollRunnable, USAGE_POLL_INTERVAL_MS)
+        if (!usageLoopPosted) {
+            usageLoopPosted = true
+            handler.postDelayed(usagePollRunnable, USAGE_POLL_INTERVAL_MS)
+        }
     }
 
     private fun stopLoops() {
         handler.removeCallbacks(frameRunnable)
         handler.removeCallbacks(physicsRunnable)
         handler.removeCallbacks(usagePollRunnable)
+        animLoopPosted = false
+        physicsLoopPosted = false
+        usageLoopPosted = false
     }
 
     private fun createNotificationChannel() {
@@ -869,6 +917,7 @@ class PetOverlayService : Service(), SensorEventListener {
         private const val NOTIF_ID = 1001
         private const val USAGE_POLL_INTERVAL_MS = 1000L
         private const val PHYSICS_STEP_MS = 33L
+        private const val PHYSICS_IDLE_STEP_MS = 66L
         private const val ICON_BLOCK_DURATION_MS = 6000L
         private const val SHAKE_THRESHOLD_SQ = 13.5f * 13.5f
         private const val SHAKE_COOLDOWN_MS = 600L

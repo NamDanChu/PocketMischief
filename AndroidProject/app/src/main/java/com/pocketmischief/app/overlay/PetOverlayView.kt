@@ -29,8 +29,10 @@ class PetOverlayView(
     private val onTap: () -> Unit
 ) : View(context) {
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val paint = Paint()
     private val dstRect = Rect()
+    private val faceDstRect = Rect()
+    private val bubbleRect = android.graphics.RectF()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private var downRawX = 0f
@@ -116,13 +118,14 @@ class PetOverlayView(
             val fh = (player.metadata?.frameHeight ?: bmp.height).coerceAtLeast(1)
             val sx = dw.toFloat() / fw.toFloat()
             val sy = dh.toFloat() / fh.toFloat()
-            val faceDst = Rect(
+            // v1.5.1: preallocated rect (no per-draw allocation)
+            faceDstRect.set(
                 left + (ax * sx).toInt(),
                 top + (ay * sy).toInt(),
                 left + ((ax + face.width) * sx).toInt(),
                 top + ((ay + face.height) * sy).toInt()
             )
-            canvas.drawBitmap(face, null, faceDst, paint)
+            canvas.drawBitmap(face, null, faceDstRect, paint)
         }
         canvas.restore()
         drawSpeech(canvas)
@@ -142,7 +145,8 @@ class PetOverlayView(
         val bh = th + padY * 2
         val cx = width / 2f
         val top = 4f * density
-        val rect = android.graphics.RectF(cx - bw / 2f, top, cx + bw / 2f, top + bh)
+        val rect = bubbleRect
+        rect.set(cx - bw / 2f, top, cx + bw / 2f, top + bh)
         if (!showHeart) {
             canvas.drawRoundRect(rect, 12f * density, 12f * density, bubbleFill)
             canvas.drawRoundRect(rect, 12f * density, 12f * density, bubbleStroke)

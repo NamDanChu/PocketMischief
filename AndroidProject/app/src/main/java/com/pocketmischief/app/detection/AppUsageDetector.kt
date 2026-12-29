@@ -30,7 +30,20 @@ class AppUsageDetector(private val context: Context) {
      * - MODE_DEFAULT: fall back to the manifest permission check (some OEM builds keep DEFAULT).
      * - Otherwise: probe queryUsageStats over the last day; a non-empty result proves access.
      */
+    private var cachedPermResult = false
+    private var cachedPermAtMs = 0L
+
+    /** v1.5.1: permission state cached for 5s (it was re-checked through AppOps on every poll). */
     fun hasUsageStatsPermission(): Boolean {
+        val t = android.os.SystemClock.uptimeMillis()
+        if (cachedPermAtMs != 0L && t - cachedPermAtMs < 5_000L) return cachedPermResult
+        val r = checkUsageStatsPermissionUncached()
+        cachedPermResult = r
+        cachedPermAtMs = t
+        return r
+    }
+
+    private fun checkUsageStatsPermissionUncached(): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
         val mode = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -105,7 +118,9 @@ class AppUsageDetector(private val context: Context) {
     private fun queryUsageForeground() {
         val usm = usageStatsManager ?: return
         val now = System.currentTimeMillis()
-        val isColdStart = (cachedForegroundPackage == null || lastQueryTimeMs == 0L)
+        // v1.5.1: incremental after the first query even if no foreground package was found yet
+        // (previously a null cache re-read the full 6h event history on every 1s poll).
+        val isColdStart = lastQueryTimeMs == 0L
         val start = if (isColdStart) {
             now - COLD_LOOKBACK_MS
         } else {
@@ -185,6 +200,26 @@ class AppUsageDetector(private val context: Context) {
             "com.Slack",
             "jp.naver.line.android"
         )
+        /** v1.5.1: package -> label without decoding app icons (cheap, for accessibility label matching). */
+        fun getInstalledLauncherLabels(context: Context): List<InstalledAppInfo> {
+            val pm = context.packageManager
+            val intent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val resolved = pm.queryIntentActivities(intent, 0)
+            val seen = HashSet<String>()
+            val list = mutableListOf<InstalledAppInfo>()
+            val placeholder = android.graphics.drawable.ColorDrawable(0)
+            for (info in resolved) {
+                val pkg = info.activityInfo?.packageName ?: continue
+                if (pkg == context.packageName) continue
+                if (!seen.add(pkg)) continue
+                val label = info.loadLabel(pm)?.toString() ?: pkg
+                list.add(InstalledAppInfo(pkg, label, placeholder))
+            }
+            return list
+        }
+
         fun getInstalledLauncherApps(context: Context): List<InstalledAppInfo> {
             val pm = context.packageManager
             val intent = Intent(Intent.ACTION_MAIN, null).apply {

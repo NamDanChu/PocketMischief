@@ -10,5 +10,6 @@ object ScreenInspectorBridge {
     fun getDetectedPlatforms(): List<PlatformLedge> = PetAccessibilityService.getDetectedPlatforms()
     fun getDetectedAppTopLedgeY(): Int? = PetAccessibilityService.getDetectedAppTopLedgeY()
     fun getActiveWindowPackage(): String? = PetAccessibilityService.getActiveWindowPackage()
+    fun setOverlayActive(active: Boolean) { PetAccessibilityService.overlayActive = active }
     fun isAccessibilityEnabled(context: Context): Boolean = PetAccessibilityService.isAccessibilityEnabled(context)
 }

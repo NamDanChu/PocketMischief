@@ -195,3 +195,26 @@
 - **해결 방법 (v1.2.1)**:
   - `cachedSafeBounds`·`cachedDisplayRotation` 캐싱, `SENSOR_DELAY_UI`, 정지 시 fast-path 스킵, `PetAccessibilityService` 자기 패키지 무시 + 600ms 디바운스 + depth 10 / 120 노드 제한.
   - `LandingSurface(BOTTOM/LEFT/RIGHT/TOP)` 기반 **4면 고양이 착지 반사**(틱당 28° 최단 각도 선행 회전) 구현.
+
+---
+
+## 17. (v1.5.0) v1.5.0 랙 원인과 해결
+- **증상**: v1.5.0 설치 후 고양이가 떠 있는 동안 화면 전환·스크롤·타이핑 시 기기 전체가 버벅이고, 고양이 애니메이션이 1초 간격으로 살짝 끊기듯 넘어감.
+- **근본 원인 (코드 분석)**:
+  1. `OverlayManager.computeWindowSizeForPlayer()`가 **현재 애니메이션의 프레임 크기·회전 여부·말풍선 여부**로 창 크기를 계산했습니다. 상태가 바뀔 때마다(`onStateChanged`), 회전이 1°를 넘나들 때(물리 틱), 배보이기 시작·종료 때 창 크기가 바뀌고 하단 중앙 기준으로 위치가 다시 잡혔습니다. 창 크기 변경은 위치 이동보다 비싼 작업(재배치 + 서피스 재할당)입니다.
+  2. `PetOverlayService.startLoopsIfNeeded()`가 1초 주기 사용 앱 폴링(`evaluateAppVisibility()` → `applyVisibilityAndLoops()`)마다 호출되면서, 매번 `frameRunnable`/`physicsRunnable`을 취소하고 `handler.post()`로 즉시 다시 실행했습니다. 1초마다 애니메이션 프레임이 한 번 더 진행되고 물리 스텝이 한 번 더 돌았습니다.
+  3. `DisplayManager.DisplayListener.onDisplayChanged()` → `refreshFoldDisplayState()` → `onDisplayMetricsChanged()`가 화면 영역이 그대로여도 매번 `updateViewLayout()`과 `invalidate()`를 호출했습니다.
+  4. (full) `PetAccessibilityService.refreshLauncherMap()`이 2분마다 `getInstalledLauncherApps()`로 **설치된 모든 런처 앱의 아이콘까지** 메인 스레드에서 불러왔습니다. 또한 타이핑 이벤트(`TYPE_VIEW_TEXT_CHANGED`)마다 최대 220노드 트리 탐색이 예약되었고, 탐색 간격은 600ms였습니다.
+  5. `AppUsageDetector.queryUsageForeground()`는 현재 앱 캐시가 비어 있으면 매 폴링마다 최근 6시간 이벤트를 다시 읽었고, `hasUsageStatsPermission()`은 폴링마다 AppOps를 조회했습니다.
+  6. `AnimationPlayer`가 별칭 애니메이션 6개의 스트립을 중복 디코딩했고, `PetOverlayView.onDraw()`가 말풍선·얼굴이 있을 때 프레임마다 `RectF`/`Rect`를 새로 만들었습니다.
+- **해결 방법 (v1.5.1)**:
+  - 캐릭터·디스플레이별 **고정 창 크기**(모든 애니메이션의 최대 크기 + 회전 정사각 + 말풍선 여유)로 실행 중 창 크기 변경 제거.
+  - 루프별 "게시됨" 플래그로 이미 실행 중인 루프는 재시작하지 않음. 일시정지·화면 꺼짐 시 모두 중지.
+  - 디스플레이 콜백은 영역·크기·위치가 실제로 바뀐 경우에만 레이아웃 갱신.
+  - 정지 상태 물리 틱 66ms(약 15fps), 이동·공중·회전·바닥 산책/점프 중에는 33ms 유지.
+  - 접근성 탐색 800ms, 타이핑 이벤트는 탐색 제외, 일시정지·화면 꺼짐 중 탐색 중지, 런처 목록은 라벨만 조회, 부모 노드 정리.
+  - 사용 기록은 첫 조회 이후 증분 조회, 권한 확인 5초 캐시.
+  - 별칭 스트립 공유, `onDraw` 할당 제거.
+- **기기에서 확인할 것**:
+  - 그래도 버벅이면 삼성 **설정 → 배터리 → 백그라운드 사용 제한**에서 Pocket Mischief가 "절전 앱"에 들어가 있지 않은지, 개발자 옵션의 애니메이션 배율이 1x인지 확인.
+  - 고정 창은 가장 큰 포즈 기준이라 투명한 창 영역이 이전보다 넓습니다. 고양이 주변 빈 곳을 눌렀을 때 아래 앱이 눌리지 않으면 이 때문입니다.

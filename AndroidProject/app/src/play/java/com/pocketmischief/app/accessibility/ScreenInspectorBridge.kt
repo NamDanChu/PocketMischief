@@ -10,5 +10,6 @@ object ScreenInspectorBridge {
     fun getDetectedPlatforms(): List<PlatformLedge> = emptyList()
     fun getDetectedAppTopLedgeY(): Int? = null
     fun getActiveWindowPackage(): String? = null
+    fun setOverlayActive(active: Boolean) = Unit
     fun isAccessibilityEnabled(context: Context): Boolean = false
 }

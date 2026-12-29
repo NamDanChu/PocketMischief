@@ -41,6 +41,11 @@ class AnimationPlayer(private val context: Context) {
     var rotationDegrees: Float = 0f
 
     private val expressions = mutableMapOf<String, Bitmap>()
+    private val slicedByFile = HashMap<String, List<Bitmap>>()
+    private val decodeOptions = BitmapFactory.Options().apply {
+        inScaled = false
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
     var pixelArt: Boolean = false
         private set
     private var happyUntilMs: Long = 0L
@@ -64,6 +69,7 @@ class AnimationPlayer(private val context: Context) {
                 frameHeight = fh
             )
 
+            slicedByFile.clear()
             val animObj = root.getJSONObject("animations")
             val keys = animObj.keys()
             while (keys.hasNext()) {
@@ -75,18 +81,27 @@ class AnimationPlayer(private val context: Context) {
                 val loop = spec.optBoolean("loop", true)
                 val renderScale = spec.optDouble("renderScale", 1.0).toFloat().coerceIn(0.4f, 2.5f)
 
-                val sheet = context.assets.open("$basePath/$file").use { stream ->
-                    BitmapFactory.decodeStream(stream)
-                }
-                val sliced = mutableListOf<Bitmap>()
-                if (sheet != null) {
-                    val actualFw = (sheet.width / frameCount).coerceAtLeast(1)
-                    val actualFh = sheet.height
-                    for (i in 0 until frameCount) {
-                        val x = (i * actualFw).coerceAtMost(sheet.width - actualFw)
-                        sliced.add(Bitmap.createBitmap(sheet, x, 0, actualFw, actualFh))
+                // v1.5.1: alias animations (sleep/dragged/angry/jump/peek/bite) reuse the same
+                // strip file; decode + slice each file only once and share the immutable frames.
+                val cached = slicedByFile[file]
+                val sliced: List<Bitmap> = if (cached != null) {
+                    cached
+                } else {
+                    val sheet = context.assets.open("$basePath/$file").use { stream ->
+                        BitmapFactory.decodeStream(stream, null, decodeOptions)
                     }
-                    sheet.recycle()
+                    val out = mutableListOf<Bitmap>()
+                    if (sheet != null) {
+                        val actualFw = (sheet.width / frameCount).coerceAtLeast(1)
+                        val actualFh = sheet.height
+                        for (i in 0 until frameCount) {
+                            val x = (i * actualFw).coerceAtMost(sheet.width - actualFw)
+                            out.add(Bitmap.createBitmap(sheet, x, 0, actualFw, actualFh))
+                        }
+                        sheet.recycle()
+                    }
+                    slicedByFile[file] = out
+                    out
                 }
                 val anchors = mutableListOf<Pair<Int, Int>>()
                 val anchorArr = spec.optJSONArray("faceAnchors")
@@ -200,6 +215,14 @@ class AnimationPlayer(private val context: Context) {
         return dw to dh
     }
 
+    /** Visits (frameWidth, frameHeight, renderScale) of every loaded animation. */
+    fun forEachAnimationFrameSize(action: (Int, Int, Float) -> Unit) {
+        for (spec in animations.values) {
+            val bmp = spec.frames.firstOrNull() ?: continue
+            action(bmp.width, bmp.height, spec.renderScale)
+        }
+    }
+
     fun getAnimationFrames(name: String): List<Bitmap> =
         animations[name]?.frames ?: emptyList()
 
@@ -229,6 +252,7 @@ class AnimationPlayer(private val context: Context) {
             }
         }
         animations.clear()
+        slicedByFile.clear()
         expressions.values.forEach { if (!it.isRecycled) it.recycle() }
         expressions.clear()
         pixelArt = false

@@ -29,10 +29,13 @@ class PetAccessibilityService : AccessibilityService() {
     private var launcherLabelToPkg: Map<String, String> = emptyMap()
     private var lastLauncherRefreshMs = 0L
 
+
     private val debouncedScanRunnable = Runnable {
         scanScheduled = false
         val now = SystemClock.uptimeMillis()
         lastScanMs = now
+        // v1.5.1: never scan while the pet overlay is paused / screen is off.
+        if (!overlayActive) return@Runnable
         if (now - lastLauncherRefreshMs > 120_000L || launcherLabelToPkg.isEmpty()) {
             refreshLauncherMap()
         }
@@ -62,7 +65,10 @@ class PetAccessibilityService : AccessibilityService() {
         // Typing pulse only: never read or store event text.
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
             TypingPulse.pulse(pkg)
+            // v1.5.1: typing does not move icons/platforms; don't trigger a full tree scan per keystroke.
+            return
         }
+        if (!overlayActive) return
 
         val now = SystemClock.uptimeMillis()
         val elapsed = now - lastScanMs
@@ -99,7 +105,9 @@ class PetAccessibilityService : AccessibilityService() {
     private fun refreshLauncherMap() {
         lastLauncherRefreshMs = SystemClock.uptimeMillis()
         runCatching {
-            val apps = AppUsageDetector.getInstalledLauncherApps(this)
+            // v1.5.1: labels only. The old call loaded EVERY launcher app icon (Drawable) on the
+            // main thread every 2 minutes, causing periodic hitches.
+            val apps = AppUsageDetector.getInstalledLauncherLabels(this)
             val map = LinkedHashMap<String, String>(apps.size)
             for (app in apps) {
                 val key = app.label.trim().lowercase()
@@ -198,7 +206,7 @@ class PetAccessibilityService : AccessibilityService() {
 
             if (onScreen && w > 0 && h > 0) {
                 var matchedIcon = false
-                if (w in minIconPx..maxIconPx && h in minIconPx..maxIconPx && (node.isClickable || node.parent?.isClickable == true)) {
+                if (w in minIconPx..maxIconPx && h in minIconPx..maxIconPx && (node.isClickable || isParentClickable(node))) {
                     val textStr = node.text?.toString()?.trim()
                     val descStr = node.contentDescription?.toString()?.trim()
                     val candidates = if (textStr != null && descStr != null) {
@@ -329,6 +337,14 @@ class PetAccessibilityService : AccessibilityService() {
         detectedTopLedgeYRef.set(bestTopLedgeY)
     }
 
+    private fun isParentClickable(node: AccessibilityNodeInfo): Boolean {
+        val parent = runCatching { node.parent }.getOrNull() ?: return false
+        val clickable = parent.isClickable
+        @Suppress("DEPRECATION")
+        parent.recycle()
+        return clickable
+    }
+
     private fun mergeRowPlatforms(
         raw: List<PlatformLedge>,
         yTolerancePx: Int,
@@ -363,7 +379,14 @@ class PetAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val SCAN_DEBOUNCE_MS = 600L
+        private const val SCAN_DEBOUNCE_MS = 800L
+
+        /**
+         * v1.5.1: set by PetOverlayService. When the pet is paused or the screen is off,
+         * accessibility events do not trigger tree scans.
+         */
+        @Volatile
+        var overlayActive: Boolean = true
         private const val MAX_DEPTH = 16
         private const val MAX_NODES = 220
         private const val MAX_PLATFORMS = 20

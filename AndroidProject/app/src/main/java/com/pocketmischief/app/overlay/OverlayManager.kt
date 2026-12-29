@@ -45,6 +45,10 @@ class OverlayManager(private val context: Context) {
     private var maxObservedWidthDp: Int = 0
     private var isFoldableDeviceDetected: Boolean = false
 
+    /** Debug/diagnostic counter of WindowManager.updateViewLayout calls. */
+    var layoutUpdates: Long = 0L
+        private set
+
     val currentDisplayId: Int
         get() = activeDisplayId
 
@@ -278,35 +282,51 @@ class OverlayManager(private val context: Context) {
         return petView
     }
 
+    /**
+     * v1.5.1: ONE stable window size per character/display.
+     * v1.5.0 resized the overlay window for every animation (and whenever rotation crossed 1 deg),
+     * and each resize re-anchors the window (bottom-center), which moved the window while the
+     * controller kept issuing relative moves -> window resize + extra relayouts, and physics
+     * collision bounds that changed with the animation.
+     * The stable size is the max over ALL animations of the upright box and the rotated
+     * (square) box, plus bubble headroom, so the window never has to be resized while running.
+     * The sprite is still drawn bottom-center at the same uniform scale, so visuals are unchanged.
+     */
     private fun computeWindowSizeForPlayer(
         player: AnimationPlayer,
-        hasBubble: Boolean,
+        @Suppress("UNUSED_PARAMETER") hasBubble: Boolean,
         bounds: Rect,
         baseSize: Int
     ): Pair<Int, Int> {
         val density = activeDensity
-        val (drawW, drawH) = player.computeTargetDrawSize(baseSize)
         val pad = (6f * density).roundToInt()
-        val bubblePx = if (hasBubble) (44f * density).roundToInt() else 0
-        val isRotated = abs(player.rotationDegrees) > 1f
-        val rawW: Int
-        val rawH: Int
-        if (isRotated) {
-            val side = maxOf(drawW, drawH) + pad
-            rawW = side
-            rawH = side + bubblePx
-        } else {
-            rawW = drawW + pad
-            rawH = drawH + pad + bubblePx
+        val bubblePx = (44f * density).roundToInt() // always reserved (transparent when unused)
+        var maxW = 0
+        var maxH = 0
+        player.forEachAnimationFrameSize { fw, fh, renderScale ->
+            val pixelScale = (baseSize.toFloat() / AnimationPlayer.REFERENCE_FRAME_PX) * renderScale
+            val dw = (fw * pixelScale).roundToInt().coerceAtLeast(1)
+            val dh = (fh * pixelScale).roundToInt().coerceAtLeast(1)
+            maxW = maxOf(maxW, dw + pad)
+            maxH = maxOf(maxH, dh + pad)
+            val side = maxOf(dw, dh) + pad
+            maxW = maxOf(maxW, side)
+            maxH = maxOf(maxH, side)
         }
-        val maxW = (bounds.width() * 0.88f).roundToInt().coerceAtLeast(baseSize)
-        val maxH = (bounds.height() * 0.88f).roundToInt().coerceAtLeast(baseSize)
-        return rawW.coerceIn(baseSize / 2, maxW) to rawH.coerceIn(baseSize / 2, maxH)
+        if (maxW <= 0 || maxH <= 0) {
+            val (drawW, drawH) = player.computeTargetDrawSize(baseSize)
+            maxW = drawW + pad
+            maxH = drawH + pad
+        }
+        maxH += bubblePx
+        val limW = (bounds.width() * 0.88f).roundToInt().coerceAtLeast(baseSize)
+        val limH = (bounds.height() * 0.88f).roundToInt().coerceAtLeast(baseSize)
+        return maxW.coerceIn(baseSize / 2, limW) to maxH.coerceIn(baseSize / 2, limH)
     }
 
     /**
-     * Dynamically sizes the overlay window for the current animation while keeping
-     * bottom-center anchored so the cat's feet stay planted on the ground/platform.
+     * Kept for source compatibility with existing callers. With the stable window this only
+     * re-applies the layout if the stable size actually changed (character/display change).
      */
     fun syncPetWindowSizeForAnimation(player: AnimationPlayer, hasBubble: Boolean = petView?.hasBubbleOrHeart() == true) {
         val v = petView ?: return
@@ -328,7 +348,7 @@ class OverlayManager(private val context: Context) {
         val bounds = getSafeBounds()
         p.x = (cx - widthPx / 2).coerceIn(bounds.left, (bounds.right - widthPx).coerceAtLeast(bounds.left))
         p.y = (bottom - heightPx).coerceIn(bounds.top, (bounds.bottom - heightPx).coerceAtLeast(bounds.top))
-        runCatching { activeWindowManager.updateViewLayout(v, p) }
+        runCatching { activeWindowManager.updateViewLayout(v, p) }; layoutUpdates++
     }
 
     fun getPetWindowHeight(): Int = petParams?.height ?: petSizePx
@@ -368,7 +388,7 @@ class OverlayManager(private val context: Context) {
         if (clampedX != p.x || clampedY != p.y) {
             p.x = clampedX
             p.y = clampedY
-            runCatching { activeWindowManager.updateViewLayout(v, p) }
+            runCatching { activeWindowManager.updateViewLayout(v, p) }; layoutUpdates++
         }
         return hitHorizontalEdge
     }
@@ -379,9 +399,12 @@ class OverlayManager(private val context: Context) {
         val bounds = getSafeBounds()
         val maxX = (bounds.right - p.width).coerceAtLeast(bounds.left)
         val maxY = (bounds.bottom - p.height).coerceAtLeast(bounds.top)
-        p.x = (targetCenterX - p.width / 2).coerceIn(bounds.left, maxX)
-        p.y = (targetCenterY - p.height / 2).coerceIn(bounds.top, maxY)
-        runCatching { activeWindowManager.updateViewLayout(v, p) }
+        val nx = (targetCenterX - p.width / 2).coerceIn(bounds.left, maxX)
+        val ny = (targetCenterY - p.height / 2).coerceIn(bounds.top, maxY)
+        if (nx == p.x && ny == p.y) return
+        p.x = nx
+        p.y = ny
+        runCatching { activeWindowManager.updateViewLayout(v, p) }; layoutUpdates++
     }
 
     fun setPetFootCenter(cx: Int, bottomY: Int) {
@@ -395,7 +418,7 @@ class OverlayManager(private val context: Context) {
         if (nx != p.x || ny != p.y) {
             p.x = nx
             p.y = ny
-            runCatching { activeWindowManager.updateViewLayout(v, p) }
+            runCatching { activeWindowManager.updateViewLayout(v, p) }; layoutUpdates++
         }
     }
 
@@ -417,7 +440,7 @@ class OverlayManager(private val context: Context) {
         if (p.x != x || p.y != y) {
             p.x = x
             p.y = y
-            runCatching { activeWindowManager.updateViewLayout(v, p) }
+            runCatching { activeWindowManager.updateViewLayout(v, p) }; layoutUpdates++
         }
     }
 
@@ -427,20 +450,31 @@ class OverlayManager(private val context: Context) {
     }
 
     fun onDisplayMetricsChanged(player: AnimationPlayer) {
-        cachedSafeBounds = computeSafeBounds(activeWindowManager, activeContext, activeDisplayId)
+        val previousBounds = cachedSafeBounds
+        val fresh = computeSafeBounds(activeWindowManager, activeContext, activeDisplayId)
+        cachedSafeBounds = fresh
         val v = petView ?: return
         val p = petParams ?: return
         val bounds = getSafeBounds()
         val baseSize = petSizePx
         v.basePetSizePx = baseSize
         val (winW, winH) = computeWindowSizeForPlayer(player, v.hasBubbleOrHeart(), bounds, baseSize)
+        val maxX = (bounds.right - winW).coerceAtLeast(bounds.left)
+        val maxY = (bounds.bottom - winH).coerceAtLeast(bounds.top)
+        val nx = p.x.coerceIn(bounds.left, maxX)
+        val ny = p.y.coerceIn(bounds.top, maxY)
+        // v1.5.1: display callbacks (refresh-rate switches, fold sensors, etc.) can arrive often.
+        // Skip the relayout entirely when nothing about the window actually changed.
+        if (previousBounds != null && previousBounds == fresh &&
+            p.width == winW && p.height == winH && p.x == nx && p.y == ny
+        ) {
+            return
+        }
         p.width = winW
         p.height = winH
-        val maxX = (bounds.right - p.width).coerceAtLeast(bounds.left)
-        val maxY = (bounds.bottom - p.height).coerceAtLeast(bounds.top)
-        p.x = p.x.coerceIn(bounds.left, maxX)
-        p.y = p.y.coerceIn(bounds.top, maxY)
-        runCatching { activeWindowManager.updateViewLayout(v, p) }
+        p.x = nx
+        p.y = ny
+        runCatching { activeWindowManager.updateViewLayout(v, p) }; layoutUpdates++
         v.invalidate()
     }
 
