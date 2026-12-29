@@ -240,3 +240,15 @@
   2. `play` 플레이버라도 Play Console에 인앱 상품(`churu_300`, `churu_1000`, `churu_3000`)이 등록·활성화되지 않았거나 Play 스토어 테스트 트랙을 통해 설치하지 않은 경우 `ProductDetails`가 반환되지 않음.
 - **해결 방법**:
   - `docs/PLAY_BILLING_SETUP.md` 절차를 따라 Play Console 판매자 계정 설정, 3종 인앱 상품 생성, 내부 테스트 트랙 업로드 및 라이선스 테스터 계정을 통해 설치 후 테스트.
+
+---
+
+## 18. Play Console에서 "Billing 7.x" 관련 경고와 함께 AAB 업로드가 거부됨
+- **증상**: `v1.6.0`(`billing-ktx:7.1.1`) AAB를 업로드하면 Google Play Billing Library 버전이 오래되었다는 오류로 업로드·출시가 막힘.
+- **근본 원인**: Google Play는 Billing Library 7.x로 빌드한 신규 앱·업데이트 제출을 2026-08-31(연장 기한 2026-11-01)까지만 허용했고, 이후에는 8 이상(권장 최신 9.x)이 필요함.
+- **해결 방법 (v1.6.1)**:
+  - `billing-ktx`를 `7.1.1` → `9.2.1`로 업그레이드.
+  - `queryProductDetailsAsync()` 콜백을 `QueryProductDetailsResult`로 변경하고 `unfetchedProductList` 처리 추가.
+  - 가격 표시는 `oneTimePurchaseOfferDetailsList` 우선, 기존 `oneTimePurchaseOfferDetails` 대체 사용.
+  - `enableAutoServiceReconnection()` 활성화, Kotlin Gradle 플러그인 `2.3.21`로 상향.
+  - `versionCode 12` / `versionName 1.6.1`로 올린 `PocketMischief-v1.6.1-play-release.aab`를 업로드. `v1.6.0`(`versionCode 11`) AAB는 업로드하지 않음.

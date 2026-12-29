@@ -4,6 +4,22 @@
 
 ---
 
+## v1.6.1 — Google Play Billing Library 9.2.1 업그레이드
+### 변경 내용
+- **Play Billing Library `billing-ktx:7.1.1` → `9.2.1`**:
+  - `queryProductDetailsAsync()` 콜백을 `QueryProductDetailsResult` 기반으로 변경하고, 조회하지 못한 상품(`unfetchedProductList`)은 로그로 남기며 구매 버튼 비활성·대체 가격 표시를 유지.
+  - 일회성 상품 가격은 `oneTimePurchaseOfferDetailsList`(기본 구매 옵션 우선)에서 읽고, 없으면 기존 `oneTimePurchaseOfferDetails`로 대체. 결제 창 실행 시 표시한 가격의 오퍼 토큰(`offerToken`)을 전달.
+  - `enableAutoServiceReconnection()` 활성화, 연결 중 중복 `startConnection()` 방지 플래그 추가.
+  - 9.2.1에서 deprecated된 `Purchase.getProducts()`/`getQuantity()` 대신 `Purchase.getProductsList()` 사용(비어 있으면 기존 값으로 대체).
+  - 잔액 부족(`PAYMENT_DECLINED_DUE_TO_INSUFFICIENT_FUNDS`) 하위 응답 코드와 `BILLING_UNAVAILABLE`에 대한 안내 문구 추가.
+  - 결제 동작은 동일: `purchaseToken`당 1회 지급, 소비(`consumeAsync`), 대기(PENDING) 결제 처리, 연결·재개 시 복원, `full` 플레이버 결제 비활성.
+- **빌드 도구**: `billing-ktx` 9.x가 Kotlin 2.2 메타데이터/`kotlin-stdlib 2.3.0`을 요구해 Kotlin Gradle 플러그인 `2.0.21` → `2.3.21`, `jvmTarget` 설정을 `compilerOptions` DSL로 이전.
+- **버전 상향**: `versionCode = 12`, `versionName = "1.6.1"`.
+### 설계 이유 (Why)
+- Google Play는 Billing Library 7.x로 빌드한 신규 앱·업데이트 제출을 2026-08-31(연장 2026-11-01)까지만 허용해, `v1.6.0` AAB 업로드가 막혔기 때문입니다.
+
+---
+
 ## v1.6.0 — 츄르 포인트·펫 뽑기·Play 결제·기울기 히스테리시스·가장자리 패널·1×1 위젯·4탭 UI
 ### 변경 내용
 - **츄르 포인트 지갑 (`ChuruWallet`)**:

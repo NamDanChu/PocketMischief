@@ -1,7 +1,17 @@
 # Google Play 인앱 결제(츄르 상점) 설정 가이드
 
-Pocket Mischief `v1.6.0`부터 Google Play Billing Library(`billing-ktx:7.1.1`) 기반의 **소모성 츄르 상품 3종**이 포함되어 있습니다.
+Pocket Mischief `v1.6.0`부터 Google Play Billing Library 기반의 **소모성 츄르 상품 3종**이 포함되어 있습니다. `v1.6.1`부터는 **`billing-ktx:9.2.1`**(Play Billing Library 9)을 사용합니다.
 실제 결제가 동작하려면 Google Play Console에서 아래 절차를 완료해야 합니다.
+
+---
+
+## 0. 결제 라이브러리 버전 (v1.6.1)
+- 사용 버전: `com.android.billingclient:billing-ktx:9.2.1` (Google Maven 기준 최신 안정 버전, 2026-12-08 릴리스).
+- **업그레이드 이유**: Google Play는 Billing Library 7.x로 빌드한 신규 앱·업데이트 제출을 2026-08-31(연장 기한 2026-11-01)까지만 허용했습니다. 기한이 지나 `v1.6.0`(`billing-ktx:7.1.1`) AAB는 업로드가 거부되므로 9.x로 올렸습니다.
+- 9.x 대응 변경: `queryProductDetailsAsync()` 콜백이 `QueryProductDetailsResult`(조회 성공 목록 + `unfetchedProductList`)를 반환, 일회성 상품 가격은 `oneTimePurchaseOfferDetailsList` 우선 사용(없으면 기존 `oneTimePurchaseOfferDetails`), `enableAutoServiceReconnection()` 활성화.
+- 빌드 도구: `billing-ktx` 9.x는 Kotlin 2.2 메타데이터로 배포되고 `kotlin-stdlib 2.3.0`을 끌어오므로 Kotlin Gradle 플러그인을 `2.0.21` → `2.3.21`로 올렸습니다.
+- 라이브러리 최소 SDK는 23이며, 앱 `minSdk 26` / `compileSdk`·`targetSdk 36`은 그대로 충족합니다.
+- 업로드할 파일은 `v1.6.1`(`versionCode 12`) AAB입니다. `v1.6.0`(`versionCode 11`) AAB는 올리지 않습니다.
 
 ---
 
@@ -25,7 +35,7 @@ Pocket Mischief `v1.6.0`부터 Google Play Billing Library(`billing-ktx:7.1.1`) 
 ---
 
 ## 3. 테스트 트랙 및 라이선스 테스터 설정
-1. **내부 테스트(Internal testing)** 트랙에 `PocketMischief-v1.6.0-play-release.aab`를 업로드하고 출시합니다.
+1. **내부 테스트(Internal testing)** 트랙에 `PocketMischief-v1.6.1-play-release.aab`(`versionCode 12`)를 업로드하고 출시합니다.
    - 접근성이 포함된 `full` 플레이버(`ENABLE_BILLING = false`)는 직접 설치용이므로 상점이 비활성화되어 있습니다.
 2. **설정 → 라이선스 테스트**에 테스트할 Google 계정을 추가하고 라이선스 응답을 `RESPOND_NORMALLY`로 설정합니다.
 3. 테스트 기기에서 Play 스토어의 내부 테스트 링크를 통해 앱을 설치해야 테스트 결제 카드(실제 청구 없음)로 구매·소비·복원을 검증할 수 있습니다.
@@ -42,5 +52,5 @@ Pocket Mischief `v1.6.0`부터 Google Play Billing Library(`billing-ktx:7.1.1`) 
 ---
 
 ## 5. 향후 권장 사항: 서버 측 영수증 검증(Server-side Verification)
-- 현재 `v1.6.0`은 클라이언트에서 `consumeAsync()` 완료 후 `purchaseToken` 중복 지급 방지(`ChuruWallet.creditPurchaseOnce`)를 통해 로컬 지갑에 즉시 지급하며, 앱 재시작 시 `queryPurchasesAsync()`로 미소비 결제를 자동 복원합니다.
+- 현재 앱은 클라이언트에서 `consumeAsync()` 완료 후 `purchaseToken` 중복 지급 방지(`ChuruWallet.creditPurchaseOnce`)를 통해 로컬 지갑에 즉시 지급하며, 앱 재시작 시 `queryPurchasesAsync()`로 미소비 결제를 자동 복원합니다.
 - 정식 유료 운영 규모가 커질 경우, 변조 방지 및 환불/취소 동기화를 위해 **Google Play Developer API (`purchases.products.get` / Real-time Developer Notifications)**를 사용하는 백엔드 서버 검증을 추가하는 것을 권장합니다.

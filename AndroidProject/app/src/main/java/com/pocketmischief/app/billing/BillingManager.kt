@@ -2,11 +2,13 @@ package com.pocketmischief.app.billing
 
 import android.app.Activity
 import android.content.Context
+import android.util.Log
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
 import com.android.billingclient.api.BillingFlowParams
 import com.android.billingclient.api.BillingResult
 import com.android.billingclient.api.ConsumeParams
+import com.android.billingclient.api.PendingPurchasesParams
 import com.android.billingclient.api.ProductDetails
 import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.PurchasesUpdatedListener
@@ -35,6 +37,7 @@ class BillingManager(
     private var billingClient: BillingClient? = null
     private val productDetailsMap = LinkedHashMap<String, ProductDetails>()
     private var isConnected = false
+    private var isConnecting = false
 
     fun start() {
         if (!isBillingEnabled) return
@@ -42,10 +45,12 @@ class BillingManager(
             billingClient = BillingClient.newBuilder(appContext)
                 .setListener(this)
                 .enablePendingPurchases(
-                    com.android.billingclient.api.PendingPurchasesParams.newBuilder()
+                    PendingPurchasesParams.newBuilder()
                         .enableOneTimeProducts()
                         .build()
                 )
+                // PBL 8+: reconnect to Play automatically on the next API call after a disconnect.
+                .enableAutoServiceReconnection()
                 .build()
         }
         connectIfNeeded()
@@ -55,11 +60,24 @@ class BillingManager(
         billingClient?.endConnection()
         billingClient = null
         isConnected = false
+        isConnecting = false
+    }
+
+    /**
+     * Picks the one-time offer to sell. PBL 8+ can return several purchase options/offers per
+     * one-time product via [ProductDetails.getOneTimePurchaseOfferDetailsList]; prefer the plain
+     * base purchase option (no offerId) and fall back to the legacy single-offer accessor.
+     */
+    private fun oneTimeOffer(details: ProductDetails): ProductDetails.OneTimePurchaseOfferDetails? {
+        val offers = details.oneTimePurchaseOfferDetailsList.orEmpty()
+        return offers.firstOrNull { it.offerId.isNullOrBlank() }
+            ?: offers.firstOrNull()
+            ?: details.oneTimePurchaseOfferDetails
     }
 
     fun getFormattedPrice(productId: String): String {
         val details = productDetailsMap[productId]
-        val live = details?.oneTimePurchaseOfferDetails?.formattedPrice
+        val live = details?.let { oneTimeOffer(it)?.formattedPrice }
         if (!live.isNullOrBlank()) return live
         val fallback = PRODUCTS.firstOrNull { it.productId == productId }?.fallbackPriceLabel
         return if (isBillingEnabled) {
@@ -84,20 +102,27 @@ class BillingManager(
             connectIfNeeded()
             return
         }
+        val productParams = BillingFlowParams.ProductDetailsParams.newBuilder()
+            .setProductDetails(details)
+        // Pass the offer token of the offer whose price is displayed, when Play provides one.
+        oneTimeOffer(details)?.offerToken?.takeIf { it.isNotBlank() }?.let { productParams.setOfferToken(it) }
         val params = BillingFlowParams.newBuilder()
-            .setProductDetailsParamsList(
-                listOf(
-                    BillingFlowParams.ProductDetailsParams.newBuilder()
-                        .setProductDetails(details)
-                        .build()
-                )
-            )
+            .setProductDetailsParamsList(listOf(productParams.build()))
             .build()
         val result = client.launchBillingFlow(activity, params)
         if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-            onPurchaseFeedback("결제 창을 열지 못했어요. (코드 ${result.responseCode})")
+            onPurchaseFeedback(launchFailureMessage(result))
         }
     }
+
+    private fun launchFailureMessage(result: BillingResult): String =
+        if (result.onPurchasesUpdatedSubResponseCode ==
+            BillingClient.OnPurchasesUpdatedSubResponseCode.PAYMENT_DECLINED_DUE_TO_INSUFFICIENT_FUNDS
+        ) {
+            "결제 수단의 잔액이 부족해요. 결제 수단을 확인해 주세요."
+        } else {
+            "결제 창을 열지 못했어요. (코드 ${result.responseCode})"
+        }
 
     fun refreshPurchases() {
         if (!isBillingEnabled || !isConnected) return
@@ -116,12 +141,17 @@ class BillingManager(
         val client = billingClient ?: return
         if (client.isReady) {
             isConnected = true
+            isConnecting = false
             queryProducts()
             refreshPurchases()
             return
         }
+        // Avoid overlapping startConnection() calls (e.g. start() followed by a quick purchase tap).
+        if (isConnecting) return
+        isConnecting = true
         client.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(billingResult: BillingResult) {
+                isConnecting = false
                 if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                     isConnected = true
                     queryProducts()
@@ -132,7 +162,10 @@ class BillingManager(
             }
 
             override fun onBillingServiceDisconnected() {
+                // With enableAutoServiceReconnection() the library reconnects on the next API call;
+                // do not call startConnection() here (would duplicate connections).
                 isConnected = false
+                isConnecting = false
             }
         })
     }
@@ -148,10 +181,15 @@ class BillingManager(
         val params = QueryProductDetailsParams.newBuilder()
             .setProductList(productList)
             .build()
-        client.queryProductDetailsAsync(params) { billingResult, detailsList ->
+        // PBL 8+: callback receives QueryProductDetailsResult (fetched + unfetched products).
+        client.queryProductDetailsAsync(params) { billingResult, queryProductDetailsResult ->
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                 productDetailsMap.clear()
-                detailsList.forEach { productDetailsMap[it.productId] = it }
+                queryProductDetailsResult.productDetailsList.forEach { productDetailsMap[it.productId] = it }
+                queryProductDetailsResult.unfetchedProductList.forEach { unfetched ->
+                    // Not in the map -> purchase button stays unavailable and the fallback price is shown.
+                    Log.w(TAG, "Product not fetched: ${unfetched.productId} (status ${unfetched.statusCode})")
+                }
                 onProductsUpdated(HashMap(productDetailsMap))
             }
         }
@@ -165,8 +203,17 @@ class BillingManager(
             BillingClient.BillingResponseCode.USER_CANCELED -> {
                 onPurchaseFeedback("결제가 취소되었어요.")
             }
+            BillingClient.BillingResponseCode.BILLING_UNAVAILABLE -> {
+                onPurchaseFeedback("이 기기에서는 Google Play 결제를 사용할 수 없어요.")
+            }
             else -> {
-                onPurchaseFeedback("결제 처리 중 문제가 발생했어요. (코드 ${billingResult.responseCode})")
+                if (billingResult.onPurchasesUpdatedSubResponseCode ==
+                    BillingClient.OnPurchasesUpdatedSubResponseCode.PAYMENT_DECLINED_DUE_TO_INSUFFICIENT_FUNDS
+                ) {
+                    onPurchaseFeedback("결제 수단의 잔액이 부족해 결제하지 못했어요.")
+                } else {
+                    onPurchaseFeedback("결제 처리 중 문제가 발생했어요. (코드 ${billingResult.responseCode})")
+                }
             }
         }
     }
@@ -185,9 +232,15 @@ class BillingManager(
 
     private fun consumeAndCredit(purchase: Purchase) {
         val client = billingClient ?: return
-        val productId = purchase.products.firstOrNull() ?: return
+        // PBL 9.2.1 deprecated Purchase.getProducts()/getQuantity(); use the per-item list,
+        // falling back to the old accessors if the list is empty.
+        val items = purchase.productsList.orEmpty()
+        @Suppress("DEPRECATION")
+        val productId = items.firstOrNull()?.productId ?: purchase.products.firstOrNull() ?: return
         val spec = PRODUCTS.firstOrNull { it.productId == productId } ?: return
-        val totalChuru = spec.churuAmount * purchase.quantity.coerceAtLeast(1)
+        @Suppress("DEPRECATION")
+        val quantity = (items.firstOrNull { it.productId == productId }?.quantity ?: purchase.quantity)
+        val totalChuru = spec.churuAmount * quantity.coerceAtLeast(1)
 
         val consumeParams = ConsumeParams.newBuilder()
             .setPurchaseToken(purchase.purchaseToken)
@@ -205,6 +258,8 @@ class BillingManager(
     }
 
     companion object {
+        private const val TAG = "BillingManager"
+
         val PRODUCTS = listOf(
             ChuruProductSpec("churu_300", "츄르 300개", 300, "₩1,200"),
             ChuruProductSpec("churu_1000", "츄르 1,000개", 1000, "₩3,300"),
