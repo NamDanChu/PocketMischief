@@ -10,4 +10,12 @@
     <string name="notif_action_stop">종료</string>
     <string name="accessibility_service_label">Pocket Mischief 화면 인식</string>
     <string name="accessibility_service_desc">홈 화면의 실제 앱 아이콘 위치(던지기·일시 클릭 차단)와 실행 중인 앱의 상단 바 위치(벽타기·올라타기)를 인식하는 데만 사용되며, 메시지나 개인정보는 읽거나 저장하지 않습니다.</string>
+    <string name="qs_tile_label">Pocket Mischief</string>
+    <string name="widget_label">바탕화면 고양이</string>
+    <string name="widget_description">바탕화면 한 칸에서 고양이가 움직이고 탭하면 반응하는 미니 펫 위젯</string>
+    <string name="widget_bg_desc">위젯 배경</string>
+    <string name="nav_home">홈</string>
+    <string name="nav_gacha">뽑기</string>
+    <string name="nav_collection">내 고양이</string>
+    <string name="nav_settings">설정</string>
 </resources>

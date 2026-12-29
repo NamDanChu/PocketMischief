@@ -5,14 +5,15 @@ import android.os.SystemClock
 import android.view.Surface
 import com.pocketmischief.app.accessibility.PlatformLedge
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.random.Random
 
-enum class LandingSurface(val targetRotationDeg: Float) {
-    BOTTOM(0f),
-    LEFT(90f),
-    RIGHT(-90f),
-    TOP(180f)
+enum class LandingSurface(val targetRotationDeg: Float, val gravityAngleDeg: Float) {
+    BOTTOM(0f, 90f),
+    LEFT(90f, 180f),
+    RIGHT(-90f, 0f),
+    TOP(180f, -90f)
 }
 
 data class PhysicsStepResult(
@@ -27,12 +28,14 @@ data class PhysicsStepResult(
 )
 
 /**
- * v1.5.0 4-Wall Cat Righting Reflex + Flat-on-Table Mode Physics Engine:
- * - Detects when the phone lies flat on a table/floor using hysteresis on (|gz|, hypot(gx, gy))
- *   so tiny tilt sensor noise NEVER spins or tumbles the cat when lying flat.
- * - While flat on a table, smoothly levels rotation to 0 deg and lets CharacterController
- *   drive playful app-to-app walking & parabolic hopping.
- * - When picked up and tilted, seamlessly resumes 2D tilt gravity + 4-Wall Cat Righting Reflex.
+ * v1.6.0 4-Wall Cat Righting Reflex + Tilt-Tolerant Flat-on-Table Physics Engine:
+ * - Applies a low-pass filter (alpha = 0.15) to gravity to remove sensor jitter.
+ * - Flat-table mode uses angular hysteresis: enters when tilt from horizontal < 25 deg
+ *   held for 400 ms, exits only when tilt exceeds > 35 deg.
+ * - Wall/gravity direction switching requires a +/-20 deg angular margin past the 45 deg
+ *   diagonal (i.e. >= 65 deg from current wall / <= 25 deg from candidate wall) AND 500 ms
+ *   persistence before switching, with smooth eased rotation.
+ * - Uses active display rotation (including Z Flip cover screen) for axis remapping.
  */
 class PetPhysicsEngine(private val density: Float) {
 
@@ -61,10 +64,28 @@ class PetPhysicsEngine(private val density: Float) {
     private var gy: Float = 9.81f
     @Volatile
     private var gz: Float = 0f
+    private var filterInitialized: Boolean = false
+    private var lastDisplayRotation: Int = -1
 
     private var flatCandidateSinceMs: Long = 0L
+    private var pendingSurface: LandingSurface? = null
+    private var pendingSurfaceSinceMs: Long = 0L
+
+    fun resetFilter() {
+        filterInitialized = false
+        flatCandidateSinceMs = 0L
+        pendingSurface = null
+        pendingSurfaceSinceMs = 0L
+    }
 
     fun updateSensorGravity(sensorX: Float, sensorY: Float, sensorZ: Float = 0f, displayRotation: Int) {
+        if (lastDisplayRotation != displayRotation) {
+            lastDisplayRotation = displayRotation
+            filterInitialized = false
+            pendingSurface = null
+            pendingSurfaceSinceMs = 0L
+        }
+
         val mappedGx: Float
         val mappedGy: Float
         when (displayRotation) {
@@ -89,28 +110,44 @@ class PetPhysicsEngine(private val density: Float) {
                 mappedGy = sensorY
             }
         }
-        gx = mappedGx
-        gy = mappedGy
-        gz = sensorZ
 
-        // Hysteresis flat-table detector
-        val absZ = abs(sensorZ)
-        val horizMag = hypot(mappedGx, mappedGy)
+        // Low-pass filter gravity (alpha = 0.15)
+        if (!filterInitialized) {
+            gx = mappedGx
+            gy = mappedGy
+            gz = sensorZ
+            filterInitialized = true
+        } else {
+            gx += GRAVITY_LPF_ALPHA * (mappedGx - gx)
+            gy += GRAVITY_LPF_ALPHA * (mappedGy - gy)
+            gz += GRAVITY_LPF_ALPHA * (sensorZ - gz)
+        }
+
+        val horizMag = hypot(gx, gy)
+        val absZ = abs(gz)
+        val tiltFromHorizontalDeg = Math.toDegrees(
+            atan2(horizMag.toDouble(), absZ.toDouble().coerceAtLeast(1e-4))
+        ).toFloat()
+
         val now = SystemClock.uptimeMillis()
         if (!isFlatOnTable) {
-            if (absZ >= FLAT_ENTER_MIN_Z && horizMag <= FLAT_ENTER_MAX_HORIZ) {
+            if (tiltFromHorizontalDeg < FLAT_ENTER_TILT_DEG) {
                 if (flatCandidateSinceMs == 0L) {
                     flatCandidateSinceMs = now
                 } else if (now - flatCandidateSinceMs >= FLAT_ENTER_HOLD_MS) {
                     isFlatOnTable = true
+                    pendingSurface = null
+                    pendingSurfaceSinceMs = 0L
                 }
             } else {
                 flatCandidateSinceMs = 0L
             }
         } else {
-            if (horizMag >= FLAT_EXIT_MIN_HORIZ || absZ < FLAT_EXIT_MIN_Z) {
+            if (tiltFromHorizontalDeg > FLAT_EXIT_TILT_DEG) {
                 isFlatOnTable = false
                 flatCandidateSinceMs = 0L
+                pendingSurface = null
+                pendingSurfaceSinceMs = 0L
             }
         }
     }
@@ -167,25 +204,73 @@ class PetPhysicsEngine(private val density: Float) {
         isShakenAirborne = false
     }
 
-    private fun computeTargetSurface(curGx: Float, curGy: Float): LandingSurface {
-        return if (abs(curGy) >= abs(curGx)) {
-            if (curGy >= 0f) LandingSurface.BOTTOM else LandingSurface.TOP
-        } else {
-            if (curGx < 0f) LandingSurface.LEFT else LandingSurface.RIGHT
-        }
+    private fun angularDistanceDeg(a: Float, b: Float): Float {
+        var diff = ((a - b + 540f) % 360f) - 180f
+        if (diff < -180f) diff += 360f
+        return abs(diff)
     }
 
-    private fun stepAngleShortest(current: Float, target: Float, maxStepDeg: Float): Float {
+    private fun resolveTargetSurfaceWithHysteresis(curGx: Float, curGy: Float, nowMs: Long): LandingSurface {
+        val horizMag = hypot(curGx, curGy)
+        if (horizMag < WALL_SWITCH_MIN_HORIZ) {
+            pendingSurface = null
+            pendingSurfaceSinceMs = 0L
+            return currentSurface
+        }
+
+        val gravAngleDeg = Math.toDegrees(atan2(curGy.toDouble(), curGx.toDouble())).toFloat()
+        var bestSurface = currentSurface
+        var bestDist = Float.MAX_VALUE
+        for (surface in LandingSurface.entries) {
+            val d = angularDistanceDeg(gravAngleDeg, surface.gravityAngleDeg)
+            if (d < bestDist) {
+                bestDist = d
+                bestSurface = surface
+            }
+        }
+
+        if (bestSurface == currentSurface) {
+            pendingSurface = null
+            pendingSurfaceSinceMs = 0L
+            return currentSurface
+        }
+
+        val distFromCurrent = angularDistanceDeg(gravAngleDeg, currentSurface.gravityAngleDeg)
+        // Require crossing the 45 deg boundary by at least WALL_SWITCH_MARGIN_DEG (20 deg -> >= 65 deg from current)
+        val exceedsMargin = (distFromCurrent - bestDist) >= (WALL_SWITCH_MARGIN_DEG * 2f) ||
+            distFromCurrent >= (45f + WALL_SWITCH_MARGIN_DEG)
+
+        if (!exceedsMargin) {
+            pendingSurface = null
+            pendingSurfaceSinceMs = 0L
+            return currentSurface
+        }
+
+        if (pendingSurface != bestSurface) {
+            pendingSurface = bestSurface
+            pendingSurfaceSinceMs = nowMs
+            return currentSurface
+        }
+
+        if (nowMs - pendingSurfaceSinceMs >= WALL_SWITCH_HOLD_MS) {
+            pendingSurface = null
+            pendingSurfaceSinceMs = 0L
+            return bestSurface
+        }
+
+        return currentSurface
+    }
+
+    private fun easeAngleShortest(current: Float, target: Float): Float {
         var diff = ((target - current + 540f) % 360f) - 180f
         if (diff < -180f) diff += 360f
-        return if (abs(diff) <= maxStepDeg) {
-            target
-        } else {
-            var next = current + (if (diff > 0f) maxStepDeg else -maxStepDeg)
-            if (next > 180f) next -= 360f
-            if (next < -180f) next += 360f
-            next
-        }
+        val absDiff = abs(diff)
+        if (absDiff <= 0.6f) return target
+        val step = (absDiff * ROTATION_EASE_FACTOR).coerceIn(ROTATION_MIN_STEP_DEG, ROTATION_MAX_STEP_DEG)
+        var next = current + (if (diff > 0f) step else -step)
+        if (next > 180f) next -= 360f
+        if (next < -180f) next += 360f
+        return next
     }
 
     fun step(
@@ -198,10 +283,9 @@ class PetPhysicsEngine(private val density: Float) {
         platforms: List<PlatformLedge>,
         usePlatforms: Boolean
     ): PhysicsStepResult {
-        // Flat-on-Table Mode: smoothly level to 0 deg, zero wall tumbling or drift!
         if (isFlatOnTable) {
             currentSurface = LandingSurface.BOTTOM
-            currentRotationDeg = stepAngleShortest(currentRotationDeg, 0f, RIGHTING_DEG_PER_TICK)
+            currentRotationDeg = easeAngleShortest(currentRotationDeg, 0f)
             vx = 0f
             vy = 0f
             isGrounded = true
@@ -223,19 +307,16 @@ class PetPhysicsEngine(private val density: Float) {
         val curGx = gx
         val curGy = gy
         val wasGrounded = isGrounded
+        val nowMs = SystemClock.uptimeMillis()
 
-        // 1. Determine dominant gravity wall & perform pre-impact Cat Righting Reflex!
-        val targetSurface = computeTargetSurface(curGx, curGy)
+        // 1. Determine dominant gravity wall with angular margin + 500 ms persistence
+        val targetSurface = resolveTargetSurfaceWithHysteresis(curGx, curGy, nowMs)
         if (targetSurface != currentSurface) {
             isGrounded = false
             currentLedge = null
             currentSurface = targetSurface
         }
-        currentRotationDeg = stepAngleShortest(
-            currentRotationDeg,
-            currentSurface.targetRotationDeg,
-            RIGHTING_DEG_PER_TICK
-        )
+        currentRotationDeg = easeAngleShortest(currentRotationDeg, currentSurface.targetRotationDeg)
 
         // 2. Compute effective 2D gravity with deadzone on the tangential axis
         val effGx: Float
@@ -251,7 +332,7 @@ class PetPhysicsEngine(private val density: Float) {
             }
         }
 
-        // Fast-path: if already grounded, stationary, no tangential tilt, and upright on target wall -> skip!
+        // Fast-path when grounded & stationary
         if (isGrounded &&
             abs(vx) < 2f && abs(vy) < 2f &&
             effGx == 0f && (currentSurface == LandingSurface.BOTTOM || currentSurface == LandingSurface.TOP) &&
@@ -322,11 +403,10 @@ class PetPhysicsEngine(private val density: Float) {
                 groundedNow = true
                 landedLedge = bestLedge
                 landedNow = !wasGrounded
-                currentRotationDeg = currentSurface.targetRotationDeg
             }
         }
 
-        // 4. 4-Wall Boundary Clamping + Feet-First Landing on ALL 4 Surfaces!
+        // 4. 4-Wall Boundary Clamping
         if (nextX <= minX) {
             nextX = minX
             vx = 0f
@@ -334,7 +414,6 @@ class PetPhysicsEngine(private val density: Float) {
             if (currentSurface == LandingSurface.LEFT) {
                 groundedNow = true
                 landedNow = !wasGrounded
-                currentRotationDeg = currentSurface.targetRotationDeg
             }
         } else if (nextX >= maxX) {
             nextX = maxX
@@ -343,7 +422,6 @@ class PetPhysicsEngine(private val density: Float) {
             if (currentSurface == LandingSurface.RIGHT) {
                 groundedNow = true
                 landedNow = !wasGrounded
-                currentRotationDeg = currentSurface.targetRotationDeg
             }
         }
 
@@ -354,7 +432,6 @@ class PetPhysicsEngine(private val density: Float) {
             if (currentSurface == LandingSurface.TOP) {
                 groundedNow = true
                 landedNow = !wasGrounded
-                currentRotationDeg = currentSurface.targetRotationDeg
             }
         } else if (nextY >= maxY) {
             nextY = maxY
@@ -364,7 +441,6 @@ class PetPhysicsEngine(private val density: Float) {
                 groundedNow = true
                 landedNow = !wasGrounded
                 landedLedge = null
-                currentRotationDeg = currentSurface.targetRotationDeg
             }
         }
 
@@ -395,12 +471,16 @@ class PetPhysicsEngine(private val density: Float) {
     }
 
     companion object {
-        private const val TANGENTIAL_DEADZONE = 1.45f
-        private const val RIGHTING_DEG_PER_TICK = 28f
-        private const val FLAT_ENTER_MIN_Z = 7.8f
-        private const val FLAT_ENTER_MAX_HORIZ = 3.2f
-        private const val FLAT_ENTER_HOLD_MS = 300L
-        private const val FLAT_EXIT_MIN_HORIZ = 4.4f
-        private const val FLAT_EXIT_MIN_Z = 6.8f
+        private const val GRAVITY_LPF_ALPHA = 0.15f
+        private const val TANGENTIAL_DEADZONE = 1.6f
+        private const val FLAT_ENTER_TILT_DEG = 25f
+        private const val FLAT_ENTER_HOLD_MS = 400L
+        private const val FLAT_EXIT_TILT_DEG = 35f
+        private const val WALL_SWITCH_MARGIN_DEG = 20f
+        private const val WALL_SWITCH_HOLD_MS = 500L
+        private const val WALL_SWITCH_MIN_HORIZ = 2.0f
+        private const val ROTATION_EASE_FACTOR = 0.22f
+        private const val ROTATION_MIN_STEP_DEG = 2.0f
+        private const val ROTATION_MAX_STEP_DEG = 16f
     }
 }

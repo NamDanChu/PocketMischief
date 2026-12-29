@@ -1,0 +1,169 @@
+{
+  "characterId": "skin_mackerel",
+  "displayName": "고등어냥",
+  "description": "짙은 줄무늬가 선명한 고등어 태비 고양이",
+  "frameWidth": 128,
+  "frameHeight": 128,
+  "pixelArt": true,
+  "animations": {
+    "idle": {
+      "file": "idle.png",
+      "frames": 6,
+      "fps": 4,
+      "loop": true,
+      "faceSeparated": false,
+      "renderScale": 1
+    },
+    "walk": {
+      "file": "walk.png",
+      "frames": 10,
+      "fps": 12,
+      "loop": true,
+      "faceSeparated": false,
+      "renderScale": 1.16
+    },
+    "run": {
+      "file": "run.png",
+      "frames": 6,
+      "fps": 13,
+      "loop": true,
+      "faceSeparated": false,
+      "renderScale": 1.32
+    },
+    "loaf": {
+      "file": "loaf.png",
+      "frames": 6,
+      "fps": 4,
+      "loop": true,
+      "faceSeparated": false,
+      "renderScale": 0.92
+    },
+    "lie_down": {
+      "file": "lie_down.png",
+      "frames": 6,
+      "fps": 4,
+      "loop": true,
+      "faceSeparated": false,
+      "renderScale": 1.08
+    },
+    "yawn": {
+      "file": "yawn.png",
+      "frames": 6,
+      "fps": 5,
+      "loop": false,
+      "faceSeparated": false,
+      "renderScale": 1
+    },
+    "grab_throw": {
+      "file": "grab_throw.png",
+      "frames": 6,
+      "fps": 8,
+      "loop": false,
+      "faceSeparated": false,
+      "renderScale": 1.2
+    },
+    "hang_climb": {
+      "file": "hang_climb.png",
+      "frames": 6,
+      "fps": 8,
+      "loop": false,
+      "faceSeparated": false,
+      "renderScale": 1.12
+    },
+    "hang_fall": {
+      "file": "hang_fall.png",
+      "frames": 6,
+      "fps": 9,
+      "loop": false,
+      "faceSeparated": false,
+      "renderScale": 1.02
+    },
+    "paw_slap": {
+      "file": "paw_slap.png",
+      "frames": 6,
+      "fps": 9,
+      "loop": false,
+      "faceSeparated": false,
+      "renderScale": 1.02
+    },
+    "scratch": {
+      "file": "scratch.png",
+      "frames": 6,
+      "fps": 10,
+      "loop": false,
+      "faceSeparated": false,
+      "renderScale": 1.16
+    },
+    "show_belly": {
+      "file": "show_belly.png",
+      "frames": 6,
+      "fps": 6,
+      "loop": true,
+      "faceSeparated": false,
+      "renderScale": 1
+    },
+    "drag_squirm": {
+      "file": "drag_squirm.png",
+      "frames": 6,
+      "fps": 6,
+      "loop": true,
+      "faceSeparated": false,
+      "renderScale": 0.88
+    },
+    "sleep": {
+      "file": "loaf.png",
+      "frames": 6,
+      "fps": 4,
+      "loop": true,
+      "faceSeparated": false,
+      "aliasOf": "loaf",
+      "renderScale": 0.92
+    },
+    "dragged": {
+      "file": "drag_squirm.png",
+      "frames": 6,
+      "fps": 6,
+      "loop": true,
+      "faceSeparated": false,
+      "aliasOf": "drag_squirm",
+      "renderScale": 0.88
+    },
+    "angry": {
+      "file": "scratch.png",
+      "frames": 6,
+      "fps": 10,
+      "loop": false,
+      "faceSeparated": false,
+      "aliasOf": "scratch",
+      "renderScale": 1.16
+    },
+    "jump": {
+      "file": "run.png",
+      "frames": 6,
+      "fps": 13,
+      "loop": true,
+      "faceSeparated": false,
+      "aliasOf": "run",
+      "renderScale": 1.32
+    },
+    "peek": {
+      "file": "idle.png",
+      "frames": 6,
+      "fps": 4,
+      "loop": true,
+      "faceSeparated": false,
+      "aliasOf": "idle",
+      "renderScale": 1
+    },
+    "bite": {
+      "file": "paw_slap.png",
+      "frames": 6,
+      "fps": 9,
+      "loop": false,
+      "faceSeparated": false,
+      "aliasOf": "paw_slap",
+      "renderScale": 1.02
+    }
+  },
+  "rarity": "common"
+}

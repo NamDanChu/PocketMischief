@@ -49,6 +49,9 @@ class OverlayManager(private val context: Context) {
     var layoutUpdates: Long = 0L
         private set
 
+    fun getActiveWindowManager(): WindowManager = activeWindowManager
+    fun getActiveContext(): Context = activeContext
+
     val currentDisplayId: Int
         get() = activeDisplayId
 

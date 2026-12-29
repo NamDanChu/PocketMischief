@@ -38,3 +38,6 @@ store-assets/
 /build_luna_coco.py
 sprites_2d_luna/
 sprites_2d_coco/
+sprites_2d_skins/
+/skins_v160_*
+/widget_bg_preview.png

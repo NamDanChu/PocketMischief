@@ -41,7 +41,13 @@ import com.pocketmischief.app.character.PetState
 import com.pocketmischief.app.detection.AppUsageDetector
 import com.pocketmischief.app.detection.KeyboardVisibilityDetector
 import com.pocketmischief.app.detection.TypingPulse
+import android.content.ComponentName
+import android.service.quicksettings.TileService
+import com.pocketmischief.app.character.CharacterRegistry
+import com.pocketmischief.app.economy.ChuruWallet
+import com.pocketmischief.app.overlay.EdgePanelController
 import com.pocketmischief.app.overlay.OverlayManager
+import com.pocketmischief.app.widget.PetHomeWidgetProvider
 import com.pocketmischief.app.overlay.PetOverlayView
 import com.pocketmischief.app.physics.PetPhysicsEngine
 import com.pocketmischief.app.settings.MischiefIntensity
@@ -58,6 +64,11 @@ import kotlin.random.Random
 class PetOverlayService : Service(), SensorEventListener {
 
     private lateinit var settings: PetSettings
+    private lateinit var wallet: ChuruWallet
+    private lateinit var edgePanelController: EdgePanelController
+    private var pendingActiveMs: Long = 0L
+    private var lastActiveTickMs: Long = 0L
+    private var lastAttachedDisplayId: Int = Display.DEFAULT_DISPLAY
     private lateinit var player: AnimationPlayer
     private lateinit var overlayManager: OverlayManager
     private lateinit var controller: CharacterController
@@ -234,6 +245,7 @@ class PetOverlayService : Service(), SensorEventListener {
             }
             evaluateAppVisibility()
             maybeTriggerChatBelly()
+            recordActiveOverlayTick()
             handler.postDelayed(this, USAGE_POLL_INTERVAL_MS)
         }
     }
@@ -253,6 +265,7 @@ class PetOverlayService : Service(), SensorEventListener {
                 controller.onDragEnd()
             },
             onTap = {
+                wallet.recordInteractionReward()
                 if (bellyBlocking) {
                     dismissBellyBlock(fromTap = true)
                 } else {
@@ -265,6 +278,7 @@ class PetOverlayService : Service(), SensorEventListener {
     override fun onCreate() {
         super.onCreate()
         settings = PetSettings(this)
+        wallet = ChuruWallet(this)
         player = AnimationPlayer(this)
         overlayManager = OverlayManager(this)
         usageDetector = AppUsageDetector(this)
@@ -296,7 +310,10 @@ class PetOverlayService : Service(), SensorEventListener {
             return
         }
 
-        loadedCharacterId = settings.selectedCharacterId
+        loadedCharacterId = CharacterRegistry.resolveUsableCharacterId(this, settings.selectedCharacterId)
+        if (loadedCharacterId != settings.selectedCharacterId) {
+            settings.selectedCharacterId = loadedCharacterId
+        }
         player.loadCharacter(loadedCharacterId)
 
         controller = CharacterController(
@@ -344,7 +361,38 @@ class PetOverlayService : Service(), SensorEventListener {
         registerReceiver(screenReceiver, filter)
         displayManager?.registerDisplayListener(displayListener, handler)
 
+        edgePanelController = EdgePanelController(
+            settings = settings,
+            wallet = wallet,
+            overlayManager = overlayManager,
+            isPausedProvider = { isPaused },
+            onTogglePause = { togglePauseState() },
+            onSelectCharacter = { newId ->
+                settings.selectedCharacterId = newId
+                reloadSettings()
+                PetHomeWidgetProvider.updateAllWidgets(this)
+            },
+            onOpenGacha = {
+                val i = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra(MainActivity.EXTRA_OPEN_TAB, MainActivity.TAB_GACHA)
+                }
+                startActivity(i)
+            },
+            onOpenApp = {
+                val i = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                startActivity(i)
+            },
+            onStopService = { shutdownCompletely() }
+        )
+        lastAttachedDisplayId = overlayManager.currentDisplayId
+        edgePanelController.attachOrUpdate()
+
         settings.serviceEnabled = true
+        settings.servicePaused = false
+        requestQsTileUpdate()
         updateNotification()
         refreshFoldDisplayState()
         evaluateAppVisibility()
@@ -370,15 +418,7 @@ class PetOverlayService : Service(), SensorEventListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_TOGGLE_PAUSE -> {
-                isPaused = !isPaused
-                if (isPaused) cancelBellyBlock(restore = true)
-                if (isPaused) {
-                    overlayManager.removeLayer2Effect()
-                    overlayManager.removeIconBlocker()
-                    unregisterSensors()
-                }
-                updateNotification()
-                applyVisibilityAndLoops()
+                togglePauseState()
             }
             ACTION_STOP -> {
                 shutdownCompletely()
@@ -424,17 +464,74 @@ class PetOverlayService : Service(), SensorEventListener {
         super.onTaskRemoved(rootIntent)
     }
 
+    private fun togglePauseState() {
+        flushPendingActiveTime()
+        isPaused = !isPaused
+        settings.servicePaused = isPaused
+        if (isPaused) cancelBellyBlock(restore = true)
+        if (isPaused) {
+            overlayManager.removeLayer2Effect()
+            overlayManager.removeIconBlocker()
+            unregisterSensors()
+        }
+        updateNotification()
+        applyVisibilityAndLoops()
+        requestQsTileUpdate()
+        if (::edgePanelController.isInitialized) {
+            edgePanelController.setHandleVisible(isScreenOn)
+        }
+    }
+
+    private fun recordActiveOverlayTick() {
+        val now = SystemClock.uptimeMillis()
+        if (!isPaused && isScreenOn && shouldShowPet()) {
+            if (lastActiveTickMs != 0L) {
+                val delta = (now - lastActiveTickMs).coerceIn(0L, 5_000L)
+                pendingActiveMs += delta
+                if (pendingActiveMs >= 15_000L) {
+                    flushPendingActiveTime()
+                }
+            }
+            lastActiveTickMs = now
+        } else {
+            flushPendingActiveTime()
+        }
+    }
+
+    private fun flushPendingActiveTime() {
+        lastActiveTickMs = 0L
+        if (pendingActiveMs > 0L) {
+            val toFlush = pendingActiveMs
+            pendingActiveMs = 0L
+            wallet.recordActiveDeltaMs(toFlush)
+        }
+    }
+
+    private fun requestQsTileUpdate() {
+        runCatching {
+            TileService.requestListeningState(
+                this,
+                ComponentName(this, PetQuickSettingsTileService::class.java)
+            )
+        }
+    }
+
     private fun shutdownCompletely() {
+        flushPendingActiveTime()
         handler.removeCallbacks(coverRecheckRunnable)
         unregisterSensors()
         stopLoops()
+        if (::edgePanelController.isInitialized) edgePanelController.detachAll()
         overlayManager.detachPet()
         settings.serviceEnabled = false
+        settings.servicePaused = false
+        requestQsTileUpdate()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
+        flushPendingActiveTime()
         handler.removeCallbacks(coverRecheckRunnable)
         unregisterSensors()
         stopLoops()
@@ -442,9 +539,12 @@ class PetOverlayService : Service(), SensorEventListener {
         displayManager?.unregisterDisplayListener(displayListener)
         cancelBellyBlock(restore = false)
         keyboardDetector.stop()
+        if (::edgePanelController.isInitialized) edgePanelController.detachAll()
         overlayManager.detachPet()
         player.releaseBitmaps()
         settings.serviceEnabled = false
+        settings.servicePaused = false
+        requestQsTileUpdate()
         super.onDestroy()
     }
 
@@ -651,7 +751,7 @@ class PetOverlayService : Service(), SensorEventListener {
     }
 
     private fun reloadSettings() {
-        val newChar = settings.selectedCharacterId
+        val newChar = CharacterRegistry.resolveUsableCharacterId(this, settings.selectedCharacterId)
         if (newChar != loadedCharacterId) {
             loadedCharacterId = newChar
             player.loadCharacter(loadedCharacterId)
@@ -665,6 +765,9 @@ class PetOverlayService : Service(), SensorEventListener {
             lastDrawnRotation = 0f
             overlayManager.syncPetWindowSizeForAnimation(player)
             petView?.invalidate()
+        }
+        if (::edgePanelController.isInitialized) {
+            edgePanelController.attachOrUpdate()
         }
         refreshFoldDisplayState()
         evaluateAppVisibility()
@@ -796,6 +899,19 @@ class PetOverlayService : Service(), SensorEventListener {
             isScreenOn = false
         }
         updateCachedDisplayRotation()
+        if (overlayManager.currentDisplayId != lastAttachedDisplayId) {
+            lastAttachedDisplayId = overlayManager.currentDisplayId
+            physicsEngine.resetFilter()
+            if (::edgePanelController.isInitialized) {
+                edgePanelController.onDisplayChanged()
+            }
+        }
+        if (::edgePanelController.isInitialized) {
+            edgePanelController.setHandleVisible(isScreenOn && (!overlayManager.isCoverScreenDisplay() || settings.showOnFoldCoverScreen))
+        }
+        if (!isScreenOn) {
+            flushPendingActiveTime()
+        }
         val isCover = overlayManager.isCoverScreenDisplay()
         hiddenByFoldCover = isCover && !settings.showOnFoldCoverScreen
         applyVisibilityAndLoops()

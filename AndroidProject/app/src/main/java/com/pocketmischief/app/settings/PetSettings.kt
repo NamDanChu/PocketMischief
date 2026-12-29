@@ -74,6 +74,57 @@ class PetSettings(context: Context) {
         get() = prefs.getBoolean(KEY_SERVICE_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_SERVICE_ENABLED, value).apply()
 
+    var servicePaused: Boolean
+        get() = prefs.getBoolean(KEY_SERVICE_PAUSED, false)
+        set(value) = prefs.edit().putBoolean(KEY_SERVICE_PAUSED, value).apply()
+
+    // v1.6.0 Edge handle & panel settings
+    var edgeHandleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_EDGE_HANDLE_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_EDGE_HANDLE_ENABLED, value).apply()
+
+    var edgeHandleRightSide: Boolean
+        get() = prefs.getBoolean(KEY_EDGE_HANDLE_RIGHT, true)
+        set(value) = prefs.edit().putBoolean(KEY_EDGE_HANDLE_RIGHT, value).apply()
+
+    var edgeHandleYFraction: Float
+        get() = prefs.getFloat(KEY_EDGE_HANDLE_Y_FRAC, 0.42f).coerceIn(0.12f, 0.85f)
+        set(value) = prefs.edit().putFloat(KEY_EDGE_HANDLE_Y_FRAC, value.coerceIn(0.12f, 0.85f)).apply()
+
+    // v1.6.0 Home widget defaults
+    var widgetBackgroundId: String
+        get() = prefs.getString(KEY_WIDGET_BG, DEFAULT_WIDGET_BG) ?: DEFAULT_WIDGET_BG
+        set(value) = prefs.edit().putString(KEY_WIDGET_BG, value).apply()
+
+    var widgetCharacterId: String
+        get() = prefs.getString(KEY_WIDGET_CHAR, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WIDGET_CHAR, value).apply()
+
+    fun getWidgetBgForId(appWidgetId: Int): String =
+        prefs.getString("widget_bg_$appWidgetId", null) ?: widgetBackgroundId
+
+    fun setWidgetBgForId(appWidgetId: Int, bgId: String) {
+        prefs.edit().putString("widget_bg_$appWidgetId", bgId).apply()
+    }
+
+    fun getWidgetCharForId(appWidgetId: Int): String {
+        val perWidget = prefs.getString("widget_char_$appWidgetId", null)
+        if (!perWidget.isNullOrBlank()) return perWidget
+        val global = widgetCharacterId
+        return if (global.isNotBlank()) global else selectedCharacterId
+    }
+
+    fun setWidgetCharForId(appWidgetId: Int, charId: String) {
+        prefs.edit().putString("widget_char_$appWidgetId", charId).apply()
+    }
+
+    fun clearWidgetConfig(appWidgetId: Int) {
+        prefs.edit()
+            .remove("widget_bg_$appWidgetId")
+            .remove("widget_char_$appWidgetId")
+            .apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "pocket_mischief_prefs"
         private const val KEY_CHARACTER_ID = "character_id"
@@ -89,8 +140,15 @@ class PetSettings(context: Context) {
         private const val KEY_APP_PLATFORM_LANDING = "app_platform_landing_enabled"
         private const val KEY_ALWAYS_SHOW = "always_show_mode"
         private const val KEY_SERVICE_ENABLED = "service_enabled"
+        private const val KEY_SERVICE_PAUSED = "service_paused"
         private const val KEY_CHAT_BELLY = "chat_belly_block_enabled"
+        private const val KEY_EDGE_HANDLE_ENABLED = "edge_handle_enabled"
+        private const val KEY_EDGE_HANDLE_RIGHT = "edge_handle_right_side"
+        private const val KEY_EDGE_HANDLE_Y_FRAC = "edge_handle_y_fraction"
+        private const val KEY_WIDGET_BG = "widget_background_id"
+        private const val KEY_WIDGET_CHAR = "widget_character_id"
         const val DEFAULT_CHARACTER = "cat_momo"
+        const val DEFAULT_WIDGET_BG = "widget_bg_cushion"
         val AVAILABLE_CHARACTERS = listOf("cat_momo", "cat_luna", "cat_coco")
     }
 }

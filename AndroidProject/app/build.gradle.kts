@@ -20,8 +20,8 @@ android {
         applicationId = "com.namdanchu.ihavecat"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.5.1"
+        versionCode = 11
+        versionName = "1.6.0"
     }
 
     buildFeatures {
@@ -33,10 +33,12 @@ android {
         create("play") {
             dimension = "distribution"
             buildConfigField("boolean", "ENABLE_ACCESSIBILITY", "false")
+            buildConfigField("boolean", "ENABLE_BILLING", "true")
         }
         create("full") {
             dimension = "distribution"
             buildConfigField("boolean", "ENABLE_ACCESSIBILITY", "true")
+            buildConfigField("boolean", "ENABLE_BILLING", "false")
         }
     }
 
@@ -80,4 +82,5 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("com.android.billingclient:billing-ktx:7.1.1")
 }
